@@ -93,7 +93,14 @@ export default function WalletEntry({ userId, visible }: { userId: string; visib
         store = await openWalletCustodyStore(userId)
         const labels: Record<string, string> = {}
         for (const wallet of next.wallets) {
-          const record = await store.getWallet(wallet.id)
+          let record = await store.getWallet(wallet.id)
+          if (record?.envelopes.recoveryShare) {
+            if (record.recoveryVerifiedAt) {
+              record = await store.purgeRecoveryShare(wallet.id)
+            } else if (wallet.status === "ready" && !record.pendingCreation && wallet.recoveryVerifiedAt) {
+              record = await store.recordRecoveryVerification(wallet.id, record.revision, wallet.recoveryVerifiedAt)
+            }
+          }
           if (record?.encryptedName) labels[wallet.id] = await decryptField(record.encryptedName, key)
         }
         if (!cancelled) setNames(labels)

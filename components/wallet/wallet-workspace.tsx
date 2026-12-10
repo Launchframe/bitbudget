@@ -88,7 +88,14 @@ export default function WalletWorkspace({
     void (async () => {
       try {
         store = await openWalletCustodyStore(userId)
-        const found = await store.getWallet(wallet.id)
+        let found = await store.getWallet(wallet.id)
+        if (found?.envelopes.recoveryShare) {
+          if (found.recoveryVerifiedAt) {
+            found = await store.purgeRecoveryShare(wallet.id)
+          } else if (wallet.status === "ready" && !found.pendingCreation && wallet.recoveryVerifiedAt) {
+            found = await store.recordRecoveryVerification(wallet.id, found.revision, wallet.recoveryVerifiedAt)
+          }
+        }
         const loaded = await loadLedgerSettings(userId, key, wallet.id, wallet.network)
         if (cancelled) return
         setRecord(found)
@@ -102,7 +109,7 @@ export default function WalletWorkspace({
       }
     })()
     return () => { cancelled = true }
-  }, [userId, wallet.id, wallet.network, getPrivacyKey])
+  }, [userId, wallet.id, wallet.network, wallet.status, wallet.recoveryVerifiedAt, getPrivacyKey])
 
   // Cached balance from the last scan, without hitting the explorer for a full sync.
   useEffect(() => {

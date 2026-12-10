@@ -14,7 +14,8 @@ const MAX_NEXT_INDEX = 0x80000000
 
 export interface WalletCustodyEnvelopes {
   deviceShare: DeviceShareEnvelope | null
-  recoveryShare: RecoveryPackage
+  /** Held temporarily while setup is incomplete so interrupted DKG/download can resume; purged once recovery is verified. */
+  recoveryShare: RecoveryPackage | null
   optionalDeviceExport: RecoveryPackage | null
 }
 
@@ -44,9 +45,9 @@ export interface AddressIndexReservation {
 function parseEnvelopes(value: unknown, context: WalletPublicContext): WalletCustodyEnvelopes {
   exactObject(value, ["deviceShare", "recoveryShare", "optionalDeviceExport"])
   const deviceShare = value.deviceShare === null ? null : parseDeviceShareEnvelope(value.deviceShare)
-  const recoveryShare = parseRecoveryPackage(value.recoveryShare)
+  const recoveryShare = value.recoveryShare === null ? null : parseRecoveryPackage(value.recoveryShare)
   const optionalDeviceExport = value.optionalDeviceExport === null ? null : parseRecoveryPackage(value.optionalDeviceExport)
-  if (recoveryShare.context.role !== "C" || (optionalDeviceExport && optionalDeviceExport.context.role !== "A")) {
+  if ((recoveryShare && recoveryShare.context.role !== "C") || (optionalDeviceExport && optionalDeviceExport.context.role !== "A")) {
     throw new Error("Required recovery C or optional export A has the wrong role")
   }
   for (const envelope of [deviceShare, recoveryShare, optionalDeviceExport]) {
@@ -57,7 +58,7 @@ function parseEnvelopes(value: unknown, context: WalletPublicContext): WalletCus
   if (deviceShare && optionalDeviceExport && deviceShare.context.participantId !== optionalDeviceExport.context.participantId) {
     throw new Error("Device share participant mismatch")
   }
-  if ([deviceShare, optionalDeviceExport].some(envelope => envelope?.context.participantId === recoveryShare.context.participantId)) {
+  if (recoveryShare && [deviceShare, optionalDeviceExport].some(envelope => envelope?.context.participantId === recoveryShare.context.participantId)) {
     throw new Error("Recovery and device participants must differ")
   }
   return { deviceShare, recoveryShare, optionalDeviceExport }
@@ -108,6 +109,7 @@ export interface WalletCustodyStore {
   getWallet(walletId: string): Promise<StoredWalletCustody | null>
   completeCreation(walletId: string, expectedRevision: number): Promise<StoredWalletCustody>
   recordRecoveryVerification(walletId: string, expectedRevision: number, verifiedAt: string): Promise<StoredWalletCustody>
+  purgeRecoveryShare(walletId: string): Promise<StoredWalletCustody>
   replaceEnvelopes(walletId: string, expectedRevision: number, envelopes: WalletCustodyEnvelopes): Promise<StoredWalletCustody>
   reserveAddressIndices(walletId: string, branch: "receive" | "change", count?: number): Promise<AddressIndexReservation>
   close(): void
@@ -208,7 +210,27 @@ export async function openWalletCustodyStore(accountId: string, factory: IDBFact
       if (!Number.isFinite(Date.parse(verifiedAt))) throw new Error("Invalid recovery verification date")
       return transaction(walletId, "readwrite", (store, key, current) => {
         if (!current || current.pendingCreation || current.revision !== expectedRevision) throw new Error("Wallet revision conflict")
-        const updated = { ...current, recoveryVerifiedAt: new Date(verifiedAt).toISOString(), revision: incrementRevision(current.revision) }
+        // Atomically purge Share C from IndexedDB once the user has proven possession of the recovery file.
+        const updated: StoredWalletCustody = {
+          ...current,
+          envelopes: { ...current.envelopes, recoveryShare: null },
+          recoveryVerifiedAt: new Date(verifiedAt).toISOString(),
+          revision: incrementRevision(current.revision),
+        }
+        store.put(updated, key)
+        return updated
+      })
+    },
+    async purgeRecoveryShare(walletId) {
+      return transaction(walletId, "readwrite", (store, key, current) => {
+        if (!current) throw new Error("Wallet not found")
+        if (!current.recoveryVerifiedAt) throw new Error("Recovery must be verified before purging recovery share")
+        if (current.envelopes.recoveryShare === null) return current
+        const updated: StoredWalletCustody = {
+          ...current,
+          envelopes: { ...current.envelopes, recoveryShare: null },
+          revision: incrementRevision(current.revision),
+        }
         store.put(updated, key)
         return updated
       })
@@ -220,7 +242,11 @@ export async function openWalletCustodyStore(accountId: string, factory: IDBFact
         if (!current) throw new Error("Wallet not found")
         if (current.revision !== expectedRevision) throw new Error("Wallet revision conflict")
         const replacement = parseEnvelopes(snapshot, current.context)
-        if (replacement.recoveryShare.context.participantId !== current.envelopes.recoveryShare.context.participantId) {
+        if (current.recoveryVerifiedAt !== null && replacement.recoveryShare !== null) {
+          throw new Error("Verified wallet must not retain a recovery share")
+        }
+        if (current.envelopes.recoveryShare && replacement.recoveryShare &&
+            replacement.recoveryShare.context.participantId !== current.envelopes.recoveryShare.context.participantId) {
           throw new Error("Recovery participant cannot change")
         }
         const oldA = current.envelopes.deviceShare ?? current.envelopes.optionalDeviceExport

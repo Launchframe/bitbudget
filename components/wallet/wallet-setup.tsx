@@ -50,6 +50,7 @@ function errorMessage(error: unknown) {
   if (code === "credential-already-registered") return "A wallet passkey is already registered. Return to the wallet and try again using that passkey."
   if (code === "recovery-verification-failed" || code === "recovery-proof-rejected") return "The recovery file or password could not be verified for this wallet. Check both and try again."
   if (code === "device-share-unavailable") return "This wallet’s device share is not available in this browser. Do not create replacement keys for it. Use its recovery flow instead."
+  if (code === "recovery-share-unavailable") return "This wallet’s temporary recovery copy was already removed from this browser after verification. Use the recovery file you saved."
   return "The wallet operation could not finish. Your stored wallet and recovery data have not been removed. Check your connection and retry."
 }
 
@@ -114,7 +115,10 @@ export default function WalletSetup({ userId, network, hasCredential, resumeWall
         try {
           const record = await store.getWallet(resumeWalletId)
           if (!record) throw new WalletClientError("device-share-unavailable")
-          if (!cancelled) { setRecoveryFile(serializeRecoveryPackage(record.envelopes.recoveryShare)); setPending(Boolean(record.pendingCreation)) }
+          if (!cancelled) {
+            setRecoveryFile(record.envelopes.recoveryShare ? serializeRecoveryPackage(record.envelopes.recoveryShare) : "")
+            setPending(Boolean(record.pendingCreation))
+          }
         } finally { store.close() }
       }
     })().catch(error => { if (!cancelled) setError(errorMessage(error)) })
@@ -243,7 +247,7 @@ export default function WalletSetup({ userId, network, hasCredential, resumeWall
       </>}
       <p className="text-xs text-muted-foreground">Downloading alone does not finish setup. Verification checks the recovered share and proves it works with your protected device share.</p>
     </div> : null}
-    {step === "success" ? <div className="mt-5 space-y-4 text-center"><CheckCircle2 className="mx-auto h-12 w-12 text-green-500" /><h2 className="text-2xl font-semibold">Wallet created. Recovery verified.</h2><p className="text-sm text-muted-foreground">Your device share and encrypted recovery file were verified together. Keep the file and its password safe.</p><p className="text-sm text-amber-200">This test-network preview does not enable sending or fundable receive addresses yet.</p><Button onClick={onClose} className="bg-[#F7931A] text-black">Open wallet</Button></div> : null}
+    {step === "success" ? <div className="mt-5 space-y-4 text-center"><CheckCircle2 className="mx-auto h-12 w-12 text-green-500" /><h2 className="text-2xl font-semibold">Wallet created. Recovery verified.</h2><p className="text-sm text-muted-foreground">Your device share and encrypted recovery file were verified together. Keep the file and its password safe.</p><p className="text-sm text-amber-200">This wallet can receive and send on {network}. Mainnet spending stays off until a separate server setting enables it.</p><Button onClick={onClose} className="bg-[#F7931A] text-black">Open wallet</Button></div> : null}
     {error ? <div role="alert" data-wallet-error-code={errorCode} data-wallet-error-detail={errorDetail || undefined} className="mt-4 rounded-xl border border-red-500/25 bg-red-500/5 p-3 text-sm text-red-300"><p>{error}</p>{errorDetail ? <p className="mt-2 text-xs">Support code: {errorDetail}</p> : null}</div> : null}
     <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Leave wallet setup?</AlertDialogTitle><AlertDialogDescription>{walletId ? "Your protected shares remain on this device. You can return to complete recovery verification. No wallet data will be deleted." : "Your recovery password is not saved. You will need to enter it again when you return."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Stay here</AlertDialogCancel><AlertDialogAction onClick={onClose}>Leave setup</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </section>

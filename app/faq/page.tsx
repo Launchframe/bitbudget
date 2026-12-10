@@ -135,7 +135,7 @@ export default function FaqPage() {
       <FaqSection id="recovery" title="Does my recovery password replace the passkey?">
         <p>No. The passkey protects the wallet share on this device. The recovery password protects a different share in your downloaded recovery file. They serve different purposes; entering a recovery password cannot add encryption support to a passkey manager.</p>
         <p>Keep the recovery file private and store its password separately. Downloading alone does not finish setup: reopen the saved file and complete the verification that checks it works with your protected device share.</p>
-        <p>The recovery file cannot spend alone. The current wallet preview uses test networks and does not yet enable sending or fundable receive addresses. Successful setup is not a signal to send real funds.</p>
+        <p>The recovery file cannot spend alone. Setup, receive, and send run on a test network. Mainnet spending stays off until a server setting enables it. A finished setup is not a signal to send real funds.</p>
       </FaqSection>
       <FaqSection id="report-compatibility" title="How can I help improve this list?">
         <p>When reporting a success or failure to BitBudget, include only:</p>

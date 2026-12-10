@@ -103,7 +103,7 @@ export async function createBrowserWallet(input: CreationInput, progress: (event
     progress({ stage: "saved", walletId: record.identity.id })
     progress({ stage: "finishing", walletId: record.identity.id })
     record = await finishSaved(input, record)
-    return { walletId: record.identity.id, recoveryFile: serializeRecoveryPackage(record.envelopes.recoveryShare) }
+    return { walletId: record.identity.id, recoveryFile: serializeRecoveryPackage(recoveryShare) }
   } finally {
     for (const value of buffers) value.fill(0)
     owned.close()
@@ -117,6 +117,7 @@ export async function resumeBrowserWallet(input: CreationIdentity & { walletId: 
     const saved = await store.getWallet(input.walletId)
     if (!saved) throw new WalletClientError("device-share-unavailable")
     const record = await finishSaved(input, saved)
+    if (!record.envelopes.recoveryShare) throw new WalletClientError("recovery-share-unavailable")
     return { walletId: record.identity.id, recoveryFile: serializeRecoveryPackage(record.envelopes.recoveryShare) }
   } finally { input.prf.fill(0); store?.close() }
 }
@@ -131,7 +132,8 @@ export async function verifyBrowserRecovery(input: CreationIdentity & { walletId
     const saved = await store.getWallet(input.walletId)
     if (!saved?.envelopes.deviceShare) throw new WalletClientError("device-share-unavailable")
     const record = await finishSaved(input, saved)
-    const recovered = await decryptRecoveryPackage({ envelope: input.file, expectedContext: record.envelopes.recoveryShare.context, password: input.password })
+    const recoveryContext: ShareCustodyContext = { ...record.context, participantId: "3", role: "C" }
+    const recovered = await decryptRecoveryPackage({ envelope: input.file, expectedContext: recoveryContext, password: input.password })
     buffers.push(recovered.share)
     if (recovered.derivationSeed) buffers.push(recovered.derivationSeed)
     const secretA = await unwrapDeviceShare({ envelope: record.envelopes.deviceShare, expectedContext: record.envelopes.deviceShare!.context, credentialId: input.credentialId, prfOutput: input.prf })

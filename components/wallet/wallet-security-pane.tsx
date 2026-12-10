@@ -80,7 +80,7 @@ export function WalletSecurityPane({ wallet, record }: { wallet: WorkspaceWallet
           <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#F7931A]" aria-hidden />
           <div className="min-w-0 space-y-2 text-sm text-muted-foreground">
             <p className="font-semibold text-foreground">What BitBudget can and cannot see</p>
-            <p>We store your co-signer share encrypted and the public wallet details needed to co-sign. We do not learn your addresses or balances from signing alone; balances and history are read from the explorer you choose, directly from your browser.</p>
+            <p>We store your co-signer share encrypted. When you send, the co-signer sees that transaction: the coins spent, the amounts, and the destination. It does not see your balances or history. Those are read from the explorer you choose, directly in this browser.</p>
             <p>Transaction records in your budget are encrypted on your device before they are saved, like every other transaction in BitBudget.</p>
             <p>Recovery is never limited by your plan. If you stop paying for Premium, your recovery file and this device still work.</p>
           </div>

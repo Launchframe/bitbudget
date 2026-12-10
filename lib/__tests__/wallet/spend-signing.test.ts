@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { derivationContext, deriveAddressTweak, deriveWalletAddress } from "@/lib/wallet/derivation"
 import type { WalletPublicContext } from "@/lib/wallet/client-custody"
@@ -10,6 +10,7 @@ import { cosignSpend } from "@/lib/wallet/server/signing"
 import { authenticationOptions } from "@/lib/wallet/server/credentials"
 import { WalletError } from "@/lib/wallet/server/config"
 import { hexToBytes } from "@/lib/wallet/public-data-tools"
+import { wrapCosignerShare } from "@/lib/wallet/server/encryption"
 
 const mocks = vi.hoisted(() => ({
   findWallet: vi.fn(), findGrant: vi.fn(), tx: vi.fn(), core: vi.fn(),
@@ -151,6 +152,11 @@ describe("co-signer spend validation", () => {
     expect(mocks.tx).not.toHaveBeenCalled()
   })
 
+  it("refuses blake2b spends until that sighash path exists", async () => {
+    await expect(cosignSpend("owner", walletId, origin, commit({ lineage: "blake2b" }))).rejects.toMatchObject({ status: 409, code: "lineage-not-enabled" })
+    expect(mocks.findGrant).not.toHaveBeenCalled()
+  })
+
   it("rejects wallets that are not ready or use the legacy base derivation", async () => {
     mocks.findWallet.mockResolvedValueOnce(null)
     await expect(cosignSpend("owner", walletId, origin, commit())).rejects.toMatchObject({ code: "wallet-not-found" })
@@ -158,13 +164,33 @@ describe("co-signer spend validation", () => {
     await expect(cosignSpend("owner", walletId, origin, commit())).rejects.toMatchObject({ code: "wallet-derivation-unsupported" })
   })
 
-  it("burns the grant and device commitments before touching the co-signer share", async () => {
+  it("burns the grant only after the co-signer share imports, before generating B nonces", async () => {
     mocks.findGrant.mockResolvedValue({ id: grantId })
+    const publicPackage = Buffer.from("aabbcc", "hex")
+    const publicPackageHash = createHash("sha256").update(publicPackage).digest("hex")
+    const encryptedShare = wrapCosignerShare(randomBytes(64), { userId: "owner", walletId, network: "signet", publicPackageHash, purpose: "share" })
+    mocks.findWallet.mockResolvedValueOnce({
+      id: walletId, userId: "owner", network: "signet", status: "ready", derivationContext: context.derivationContext,
+      publicPackage, cosigner: { encryptedShare },
+    })
+    const mockShare = { free: vi.fn(), derive_child: vi.fn(() => { throw new Error("signing reached") }) }
+    const importShare = vi.fn(() => mockShare)
+    mocks.core.mockResolvedValueOnce({ ...fakeCore(), WasmWalletShare: { import_secret_share: importShare } })
     const body = commit()
-    // Signing itself is exercised by the WASM-backed suites; here the fake core throws once the share is imported.
-    await expect(cosignSpend("owner", walletId, origin, body)).rejects.toMatchObject({ status: 503, code: "cosigner-unavailable" })
+    await expect(cosignSpend("owner", walletId, origin, body)).rejects.toMatchObject({ status: 400, code: "cosign-failed" })
+    expect(importShare).toHaveBeenCalledTimes(1)
     expect(mocks.tx).toHaveBeenCalledTimes(1)
     const expectedHash = createHash("sha256").update(commitmentsHashInput(body.aCommitmentsHex)).digest("hex")
     expect(expectedHash).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it("does not burn the grant when the co-signer share cannot be unwrapped", async () => {
+    mocks.findGrant.mockResolvedValue({ id: grantId })
+    mocks.findWallet.mockResolvedValueOnce({
+      id: walletId, userId: "owner", network: "signet", status: "ready", derivationContext: context.derivationContext,
+      publicPackage: Buffer.from("aabbcc", "hex"), cosigner: { encryptedShare: Buffer.alloc(40, 1) },
+    })
+    await expect(cosignSpend("owner", walletId, origin, commit())).rejects.toMatchObject({ status: 503, code: "cosigner-unavailable" })
+    expect(mocks.tx).not.toHaveBeenCalled()
   })
 })

@@ -151,7 +151,7 @@ try {
   await page.getByRole("button", { name: "Open wallet", exact: true }).click()
   await page.reload()
   await expect(page.getByRole("heading", { name: "Natively verified wallet", exact: true })).toBeVisible({ timeout: 60000 })
-  await expect(page.getByText("Recovery verified · signing locked", { exact: true })).toBeVisible()
+  await expect(page.getByText("Recovery verified", { exact: true })).toBeVisible()
   expect(await prisma.walletAccount.count({ where: { userId: user.id } })).toBe(1)
   const watchRecovered = await page.evaluate(async ({ userId, walletId, privacyKey }) => {
     const bytes = hex => Uint8Array.from(hex.match(/../g), value => parseInt(value, 16))
@@ -160,6 +160,7 @@ try {
     const db = await new Promise((resolve, reject) => { const request = indexedDB.open(name); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(new Error("Wallet store unavailable")) })
     try {
       const record = await new Promise((resolve, reject) => { const request = db.transaction("wallets").objectStore("wallets").get([userId, walletId]); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(new Error("Wallet record unavailable")) })
+      if (record.envelopes.recoveryShare !== null) throw new Error("Share C recovery ciphertext was not purged from IndexedDB after verification")
       const envelope = record.watchEnvelope
       const aad = new TextEncoder().encode(JSON.stringify(["BitBudget/watch-seed/v1", record.context]))
       const material = await crypto.subtle.importKey("raw", bytes(privacyKey), "HKDF", false, ["deriveKey"])

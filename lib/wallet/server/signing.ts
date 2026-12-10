@@ -15,8 +15,9 @@ import { decodeSpentOutputs, decodeUnsignedTransaction } from "@/lib/wallet/spen
  *      passkey grant bound to that digest, generates its nonces and sends
  *      its commitments here.
  *   2. Server verifies grant ⇄ digest, checks every spent output really is
- *      the tweaked wallet key for that input, burns the grant together with
- *      the device commitments (single use), then generates its own nonces,
+ *      the tweaked wallet key for that input, loads the co-signer share, burns
+ *      the grant together with the device commitments (single use), then
+ *      generates its own nonces,
  *      builds the per-input signing sessions and returns commitments plus
  *      signature shares.
  *   3. Browser rebuilds the same sessions, signs with share A, aggregates,
@@ -38,6 +39,8 @@ export async function cosignSpend(userId: string, walletId: string, origin: stri
   if (!origins.includes(origin)) throw new WalletError(403, "origin-rejected")
   const input: SpendCommit = spendCommitSchema.parse(raw)
   if (input.inputs.length !== input.aCommitmentsHex.length) throw new WalletError(400, "invalid-spend-request")
+  // The co-signer sighash below is BIP341 SIGHASH_DEFAULT. Blake2b spends need a different sighash and are not enabled.
+  if (input.lineage !== "sha256d") throw new WalletError(409, "lineage-not-enabled")
 
   const wallet = await prisma.walletAccount.findFirst({ where: { id: walletId, userId, status: "ready" }, include: { cosigner: true } })
   if (!wallet || !wallet.publicPackage || !wallet.cosigner || !testNetworkSchema.safeParse(wallet.network).success) throw new WalletError(404, "wallet-not-found")
@@ -74,17 +77,24 @@ export async function cosignSpend(userId: string, walletId: string, origin: stri
     if (spent[i]!.scriptHex !== `5120${key}`) throw new WalletError(400, "spent-output-mismatch")
   }
 
-  // Burn first: even if signing throws, the grant and device commitments cannot be reused.
-  await burnSigningGrantAndCommitment(input.grantId, binding, commitmentsHashInput(input.aCommitmentsHex))
-
   const publicPackageHash = createHash("sha256").update(publicPackage).digest("hex")
   const secret = unwrapCosignerShare(new Uint8Array(wallet.cosigner.encryptedShare), { userId, walletId, network: wallet.network, publicPackageHash, purpose: "share" })
   let share
   try {
-    share = core.WasmWalletShare.import_secret_share(2, secret, publicPackage)
+    try {
+      share = core.WasmWalletShare.import_secret_share(2, secret, publicPackage)
+    } catch {
+      throw new WalletError(503, "cosigner-unavailable")
+    }
   } finally {
     secret.fill(0)
   }
+
+  // Burn only once structural checks pass and the co-signer share loads. If unwrap/import
+  // fails (503), the grant stays valid so the user can retry without a second passkey.
+  // Still burns before B nonces are generated so a spent grant cannot be replayed with
+  // fresh device commitments after seeing our signature shares.
+  await burnSigningGrantAndCommitment(input.grantId, binding, commitmentsHashInput(input.aCommitmentsHex))
   const txBytes = Buffer.from(input.unsignedTxHex, "hex")
   const spentBytes = Buffer.from(input.spentOutputsHex, "hex")
   const results: SpendCommitResponse["inputs"] = []

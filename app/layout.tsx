@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next"
+import { headers } from "next/headers"
 import { JetBrains_Mono, Space_Grotesk } from "next/font/google"
 import { Analytics } from "@vercel/analytics/next"
 import { SessionProvider } from "@/components/session-provider"
@@ -37,11 +38,15 @@ export const viewport: Viewport = {
   userScalable: true,
 }
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode
 }>) {
+  // Opt into dynamic rendering so Next.js attaches the per-request CSP nonce
+  // from middleware's Content-Security-Policy header to framework scripts.
+  await headers()
+
   return (
     <html lang="en" className="dark">
       <body className={`${spaceGrotesk.className} ${jetbrainsMono.variable} antialiased`}>

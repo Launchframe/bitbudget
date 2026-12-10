@@ -291,3 +291,50 @@ introduced by this slice — `creation-session.ts` and `server/mpc.ts` fail the
 same way). Until the WASM artifact is produced in the build step, the
 WASM-dependent modules are verified only by a maintainer running
 `pnpm wallet-mpc:build && pnpm wallet:test:core` locally.
+
+### B13. Security audit finding #1: Share C IndexedDB purge & strict CSP
+- **Share C purged on verification (`lib/wallet/wallet-idb.ts`,
+  `lib/wallet/creation-session.ts`):** `envelopes.recoveryShare` is now
+  nullable. It stays in IndexedDB only while setup is incomplete (so
+  interrupted DKG/reload before download can still resume), and is atomically
+  wiped to `null` inside `recordRecoveryVerification`. `replaceEnvelopes`
+  refuses to re-insert a `recoveryShare` once `recoveryVerifiedAt` is set.
+  `purgeRecoveryShare` scrubs pre-existing verified records automatically when
+  loaded in `WalletEntry` or `WalletWorkspace`. `verifyBrowserRecovery` derives
+  the expected C context from `record.context` rather than reading
+  `envelopes.recoveryShare`.
+- **Per-request nonce CSP & security headers (`lib/csp.ts`, `middleware.ts`,
+  `app/layout.tsx`, `next.config.mjs`):** `middleware.ts` emits a 128-bit
+  per-request nonce `Content-Security-Policy` on HTML pages (no
+  `'unsafe-inline'` in `script-src`, `'wasm-unsafe-eval'` for the WASM core,
+  `'unsafe-eval'` dev-only, `worker-src 'self' blob:`, `object-src 'none'`,
+  `frame-ancestors 'none'`, `base-uri 'self'`, `form-action 'self'`), plus
+  `default-src 'none'; frame-ancestors 'none'` on `/api/*`, `X-Frame-Options:
+  DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`,
+  `Permissions-Policy`, and `Strict-Transport-Security` +
+  `upgrade-insecure-requests` on production HTTPS requests (omitted on local
+  HTTP so `next start` e2e on `localhost:3100` works). `app/layout.tsx` calls
+  `await headers()` so Next.js dynamically stamps the nonce onto framework
+  hydration scripts.
+- **Residual boundaries (inherent to single-device browser setup):**
+  1. During the transient setup and recovery-verification window, Share A and
+     Share C are still handled inside the same browser worker (disclosed in
+     `wallet-setup.tsx`). Eliminating even that transient window requires a
+     multi-device DKG ceremony where Share C is generated on a second device.
+  2. Malicious browser extensions with host permissions on the origin bypass
+     CSP and can read storage or intercept passkey/password prompts; this is
+     inherent to browser hot wallets and cannot be closed with HTTP headers.
+
+### B14. Signet send is the enabled path; blake2b co-signing is refused
+The setup success copy and FAQ no longer say that receive and send are disabled.
+On signet, testnet4, and regtest, a ready wallet can reserve a receive address
+and co-sign a sha256d spend. The server rejects `lineage: "blake2b"` with
+`lineage-not-enabled` because its sighash is BIP341 `SIGHASH_DEFAULT` only.
+The security tab states that a co-signed spend reveals that transaction's
+inputs, amounts, and destination to BitBudget. Balances and history still come
+from the explorer in the browser.
+
+On 2026-12-10 the pinned Docker build (`pnpm wallet-mpc:build`) completed
+locally. The four suites that import `wallet-mpc/pkg` then passed, along with
+the rest of the wallet Vitest set (533 tests). `wallet-mpc/pkg` stays
+gitignored. Vercel still fails until the deploy step produces that artifact.
