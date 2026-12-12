@@ -2,12 +2,13 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
 import { isoCBOR } from "@simplewebauthn/server/helpers"
 import { verifyRegistrationResponse, type AuthenticationResponseJSON, type RegistrationResponseJSON } from "@simplewebauthn/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { registrationOptions, registrationVerify, authenticationOptions, authenticationVerify } from "@/lib/wallet/server/credentials"
+import { registrationOptions, registrationVerify, authenticationOptions, authenticationVerify, type PasskeyRegistration } from "@/lib/wallet/server/credentials"
+import { registrationOptionsSchema } from "@/lib/wallet/server/schemas"
 
 const db = vi.hoisted(() => ({
   walletCredential: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
   walletChallenge: { create: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
-  walletGrant: { create: vi.fn() },
+  walletGrant: { create: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
   walletAccount: { findFirst: vi.fn() },
 }))
 vi.mock("@/lib/db", () => ({ prisma: { ...db, $transaction: async (action: (tx: typeof db) => unknown) => action(db) } }))
@@ -30,9 +31,10 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllEnvs())
 
-async function registrationFixture() {
-  const { options, challengeId } = await registrationOptions(user, "regtest", origin)
-  const challenge = { ...db.walletChallenge.create.mock.calls[0][0].data, id: challengeId }
+async function registrationFixture(extra?: PasskeyRegistration) {
+  const { options, challengeId } = await registrationOptions(user, "regtest", origin, extra)
+  const calls = db.walletChallenge.create.mock.calls
+  const challenge = { ...calls[calls.length - 1][0].data, id: challengeId }
   db.walletChallenge.findFirst.mockResolvedValue(challenge)
   const keys = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
   const jwk = keys.publicKey.export({ format: "jwk" })
@@ -135,5 +137,75 @@ describe("verified wallet WebAuthn ceremonies", () => {
     db.walletCredential.updateMany.mockResolvedValue({ count: 0 })
     await expect(authenticationVerify(user, "regtest", origin, challengeId, response)).rejects.toThrow("credential-rejected")
     expect(db.walletGrant.create).toHaveBeenCalledTimes(1)
+  })
+
+  it("rejects a second active platform passkey and a backup that is not unlocked or armed", async () => {
+    db.walletCredential.findFirst.mockResolvedValue({ id: "platform" })
+    await expect(registrationOptions(user, "regtest", origin)).rejects.toThrow("credential-already-registered")
+    const walletId = "11111111-1111-4111-8111-111111111111"
+    db.walletCredential.findFirst.mockImplementation(async ({ where }) => where.role === "platform" ? { id: "platform" } : null)
+    await expect(registrationOptions(user, "regtest", origin, { role: "backup", walletId })).rejects.toThrow("invalid-request")
+    const grantId = "22222222-2222-4222-8222-222222222222"
+    db.walletGrant.findFirst.mockResolvedValue({ id: grantId })
+    db.walletAccount.findFirst.mockResolvedValue({ cosigner: { encryptionVersion: 1 } })
+    await expect(registrationOptions(user, "regtest", origin, { role: "backup", grantId, walletId })).rejects.toThrow("passphrase-required")
+    db.walletCredential.findFirst.mockResolvedValue(null)
+    await expect(registrationOptions(user, "regtest", origin, { replace: true, grantId, walletId })).rejects.toThrow("registration-required")
+  })
+
+  it("records a degraded first passkey without asking for an unlock grant", async () => {
+    expect(registrationOptionsSchema.parse({ network: "regtest" })).toMatchObject({ role: "platform", degraded: false, replace: false })
+    await registrationOptions(user, "regtest", origin, { degraded: true })
+    expect(db.walletChallenge.create).toHaveBeenCalledWith({ data: expect.objectContaining({ payloadHash: "degraded-platform" }) })
+    expect(db.walletGrant.findFirst).not.toHaveBeenCalled()
+  })
+
+  it("asks authenticators only for passkeys that have not been revoked", async () => {
+    await authenticationFixture()
+    expect(db.walletCredential.findMany).toHaveBeenCalledWith({ where: expect.objectContaining({ revokedAt: null }), select: { credentialId: true } })
+  })
+
+  it("stores a backup passkey without minting a wallet-creation grant", async () => {
+    const walletId = "11111111-1111-4111-8111-111111111111"
+    const grantId = "22222222-2222-4222-8222-222222222222"
+    db.walletCredential.findFirst.mockImplementation(async ({ where }) => where.role === "platform" ? { id: "platform" } : null)
+    db.walletGrant.findFirst.mockResolvedValue({ id: grantId })
+    db.walletGrant.updateMany.mockResolvedValue({ count: 1 })
+    const publicPackage = randomBytes(32)
+    const publicPackageHash = hash(publicPackage).toString("hex")
+    const { sealShare } = await import("@/lib/wallet/spend-passphrase")
+    const { wrapCosignerShare } = await import("@/lib/wallet/server/encryption")
+    const sealed = await sealShare(Uint8Array.from([1, 2, 3, 4]), "correct horse", randomBytes(16))
+    const encryptedShare = wrapCosignerShare(sealed, { userId: user, walletId, network: "regtest", publicPackageHash, purpose: "share" })
+    db.walletAccount.findFirst.mockResolvedValue({ network: "regtest", publicPackage, cosigner: { encryptedShare, encryptionVersion: 2 } })
+    const { response, challengeId } = await registrationFixture({ role: "backup", grantId, walletId })
+    await expect(registrationVerify(user, "regtest", origin, challengeId, response, { passphrase: "wrong horse", walletId })).rejects.toThrow("passphrase-rejected")
+    expect(db.walletCredential.create).not.toHaveBeenCalled()
+    const issued = await registrationFixture({ role: "backup", grantId, walletId })
+    const result = await registrationVerify(user, "regtest", origin, issued.challengeId, issued.response, { passphrase: "correct horse", walletId })
+    expect(result).toMatchObject({ verified: true, grantId: null })
+    expect(db.walletCredential.create).toHaveBeenCalledWith({ data: expect.objectContaining({ role: "backup", degraded: false }) })
+    expect(db.walletGrant.create).not.toHaveBeenCalled()
+    expect(db.walletGrant.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: grantId, operation: "unlock", walletId, lineage: null, digest: null }),
+      data: { consumedAt: expect.any(Date) },
+    })
+  })
+
+  it("revokes the active platform passkey when it is replaced", async () => {
+    const walletId = "11111111-1111-4111-8111-111111111111"
+    const grantId = "22222222-2222-4222-8222-222222222222"
+    db.walletCredential.findFirst.mockResolvedValue({ id: "platform" })
+    db.walletGrant.findFirst.mockResolvedValue({ id: grantId })
+    db.walletGrant.updateMany.mockResolvedValue({ count: 1 })
+    const { response, challengeId } = await registrationFixture({ replace: true, grantId, walletId })
+    const result = await registrationVerify(user, "regtest", origin, challengeId, response, { walletId })
+    expect(result).toMatchObject({ verified: true, grantId: null })
+    expect(db.walletCredential.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ userId: user, role: "platform", revokedAt: null }),
+      data: { revokedAt: expect.any(Date) },
+    })
+    expect(db.walletCredential.create).toHaveBeenCalledWith({ data: expect.objectContaining({ role: "platform", degraded: false }) })
+    expect(db.walletGrant.create).not.toHaveBeenCalled()
   })
 })

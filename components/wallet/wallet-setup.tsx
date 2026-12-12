@@ -143,7 +143,7 @@ export default function WalletSetup({ userId, network, hasCredential, resumeWall
 
   function worker() { return client.current ??= new CreationWorkerClient() }
 
-  async function create() {
+  async function create(degraded = false) {
     if (busy || !name.trim() || name.length > 60 || password.length < 12 || password !== confirmation) return
     const recoveryPassword = password
     setPassword(""); setConfirmation(""); setBusy(true); setError(""); setStep("creating"); setProgress("Confirm on your device")
@@ -152,7 +152,8 @@ export default function WalletSetup({ userId, network, hasCredential, resumeWall
     let privacyKey: Uint8Array<ArrayBuffer> | undefined
     try {
       const encryptedName = await encryptName(name.trim())
-      const credential = await walletPasskey(network, hasCredential, abort.current.signal)
+      const credential = await walletPasskey(network, hasCredential, abort.current.signal, undefined, undefined, degraded ? { degraded: true, attachment: "cross-platform" } : undefined)
+      if (!credential.grantId) throw new WalletClientError("grant-rejected")
       prf = credential.prfOutput
       if (!alive.current) return
       const unlocked = getPrivacyKey()
@@ -248,7 +249,7 @@ export default function WalletSetup({ userId, network, hasCredential, resumeWall
       <p className="text-xs text-muted-foreground">Downloading alone does not finish setup. Verification checks the recovered share and proves it works with your protected device share.</p>
     </div> : null}
     {step === "success" ? <div className="mt-5 space-y-4 text-center"><CheckCircle2 className="mx-auto h-12 w-12 text-green-500" /><h2 className="text-2xl font-semibold">Wallet created. Recovery verified.</h2><p className="text-sm text-muted-foreground">Your device share and encrypted recovery file were verified together. Keep the file and its password safe.</p><p className="text-sm text-amber-200">This wallet can receive and send on {network}. Mainnet spending stays off until a separate server setting enables it.</p><Button onClick={onClose} className="bg-[#F7931A] text-black">Open wallet</Button></div> : null}
-    {error ? <div role="alert" data-wallet-error-code={errorCode} data-wallet-error-detail={errorDetail || undefined} className="mt-4 rounded-xl border border-red-500/25 bg-red-500/5 p-3 text-sm text-red-300"><p>{error}</p>{errorDetail ? <p className="mt-2 text-xs">Support code: {errorDetail}</p> : null}</div> : null}
+    {error ? <div role="alert" data-wallet-error-code={errorCode} data-wallet-error-detail={errorDetail || undefined} className="mt-4 rounded-xl border border-red-500/25 bg-red-500/5 p-3 text-sm text-red-300"><p>{error}</p>{errorDetail ? <p className="mt-2 text-xs">Support code: {errorDetail}</p> : null}{errorDetail === "not-supported" && step === "security" && !hasCredential ? <div className="mt-3 space-y-2 text-red-100"><p>This device cannot protect a wallet share with its built-in passkey. A security key, or a passkey from another device, can. That is easier to approve from somewhere else, and easier to be tricked into approving. The share still needs that passkey. A password alone cannot hold it.</p><Button type="button" variant="outline" disabled={busy} onClick={() => { void create(true) }}>Use a security key anyway</Button></div> : null}</div> : null}
     <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Leave wallet setup?</AlertDialogTitle><AlertDialogDescription>{walletId ? "Your protected shares remain on this device. You can return to complete recovery verification. No wallet data will be deleted." : "Your recovery password is not saved. You will need to enter it again when you return."}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Stay here</AlertDialogCancel><AlertDialogAction onClick={onClose}>Leave setup</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </section>
 }

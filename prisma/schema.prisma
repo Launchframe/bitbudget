@@ -682,9 +682,15 @@ model WalletCredential {
   deviceType          String
   backedUp            Boolean
   revision            Int      @default(0)
+  // platform: this device's passkey. backup: a second cross-platform passkey.
+  role                String   @default("platform")
+  // True when the user chose a cross-platform passkey because this device could not produce a PRF secret.
+  degraded            Boolean  @default(false)
+  revokedAt           DateTime?
   createdAt           DateTime @default(now())
 
-  @@unique([userId, rpId])
+  // One active credential per role is a partial unique index in the migration
+  // (revoked rows stay). Prisma cannot model that index.
 }
 
 model WalletChallenge {

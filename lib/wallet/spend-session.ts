@@ -1,7 +1,7 @@
 import * as core from "@/wallet-mpc/pkg/wallet_mpc.js"
 import { walletRequest, WalletClientError } from "@/lib/wallet/client-http"
 import { bytesToHex, hexToBytes } from "@/lib/wallet/public-data-tools"
-import { unwrapDeviceShare } from "@/lib/wallet/client-custody"
+import { openWrappedShare } from "@/lib/wallet/backup-passkey"
 import { deriveAddressTweak, deriveWalletAddress } from "@/lib/wallet/derivation"
 import { openWalletWatchSeed } from "@/lib/wallet/watch-custody"
 import { walletPasskey } from "@/lib/wallet/browser-passkey"
@@ -104,8 +104,11 @@ export async function executeSpend(input: ExecuteSpendInput): Promise<ExecuteSpe
     input.onStage?.("approving")
     const passkey = await walletPasskey(input.network, true, input.signal, input.walletId, { lineage: input.lineage, digest })
     buffers.push(passkey.prfOutput)
-    if (passkey.credentialId !== record.envelopes.deviceShare.credentialId) throw new WalletClientError("credential-rejected")
-    const secretA = await unwrapDeviceShare({ envelope: record.envelopes.deviceShare, expectedContext: record.envelopes.deviceShare.context, credentialId: passkey.credentialId, prfOutput: passkey.prfOutput })
+    if (!passkey.grantId) throw new WalletClientError("grant-rejected")
+    const envelope = [record.envelopes.deviceShare, record.envelopes.backupDeviceShare, record.envelopes.pendingDeviceShare]
+      .find(candidate => candidate?.credentialId === passkey.credentialId)
+    if (!envelope) throw new WalletClientError("credential-rejected")
+    const secretA = await openWrappedShare({ envelope, credentialId: passkey.credentialId, prfOutput: passkey.prfOutput, passphrase: input.passphrase })
     buffers.push(secretA)
     passkey.prfOutput.fill(0)
 

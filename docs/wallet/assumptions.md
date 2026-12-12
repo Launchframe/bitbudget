@@ -239,9 +239,8 @@ co-signer but never blocks recovery or export.
   a Blake2b-side indexer is a prerequisite for the isolation validator and
   none is connected yet.
 - **Encrypted watch bundle API:** landed as C1.
-- **Passphrase gate on server co-sign:** landed as C2. Wrapping Share A as
-  well, and only when a backup passkey exists, is still the backup-passkey
-  slice.
+- **Passphrase gate on server co-sign:** landed as C2. Share A is sealed with
+  that passphrase only when a backup passkey is added (C3).
 
 ### B12. Coin evidence is re-checked before approval and again before broadcast
 `lib/wallet/spend-evidence.ts` runs inside `executeSpend` before the passkey
@@ -364,4 +363,28 @@ passphrase fails before the grant is burned. It is a different secret from
 the login, the privacy key, and the recovery-file password. Recovery routes
 stay ungated and do not ask for it. Arming is not tier-gated; co-signing
 still is. Share A stays wrapped by the passkey PRF only until a backup
-passkey exists.
+passkey is added (C3).
+
+### C3. A backup passkey is a second credential, and a degraded one is opt-in
+`WalletCredential.role` is `platform` or `backup`. `degraded` records that the
+user chose a cross-platform passkey because this device could not produce a
+PRF secret. `revokedAt` keeps the old row so its signature counter cannot be
+replayed. One active row per role is a partial unique index; revoked rows do
+not block a replacement. Prisma does not model that index.
+
+The first platform passkey is unchanged: it still returns a one-time create
+grant and starts key generation. A backup or a replacement requires an unlock
+grant for one ready wallet whose co-signer is already at encryption version 2,
+and it does not return a create grant. Backup registration also opens share B
+with the spending passphrase and discards the share, so a wrong passphrase
+does not store the new credential. Authentication ignores revoked credentials.
+
+Adding a backup reseals share A with that spending passphrase and wraps the
+seal to both passkeys. The local write happens before the server stores the
+credential. Replacing the platform passkey writes the new envelope to
+`pendingDeviceShare` before the server revokes the old credential, then
+promotes it. A send can use the platform envelope, the backup envelope, or a
+pending replacement, matched by credential id. Setup does not fall back to a
+security key on its own. After a `not-supported` result, the user can choose
+that weaker passkey; the server stores `degraded: true`. There is still no
+password-only device share.

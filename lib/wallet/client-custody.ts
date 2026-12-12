@@ -30,6 +30,8 @@ export interface DeviceShareEnvelope {
   saltHex: string
   ivHex: string
   ciphertextHex: string
+  /** Present only when the plaintext is a spending-passphrase seal, not the raw share. */
+  passphraseSealed?: true
 }
 
 export function exactObject(value: unknown, keys: readonly string[]): asserts value is Record<string, unknown> {
@@ -111,8 +113,12 @@ export function custodyContextMatches(actual: ShareCustodyContext, expected: Sha
   }
 }
 
+const DEVICE_ENVELOPE_KEYS = ["version", "kind", "algorithm", "kdf", "context", "credentialId", "saltHex", "ivHex", "ciphertextHex"] as const
+
 export function parseDeviceShareEnvelope(value: unknown): DeviceShareEnvelope {
-  exactObject(value, ["version", "kind", "algorithm", "kdf", "context", "credentialId", "saltHex", "ivHex", "ciphertextHex"])
+  const sealed = !!value && typeof value === "object" && Object.hasOwn(value, "passphraseSealed")
+  exactObject(value, sealed ? [...DEVICE_ENVELOPE_KEYS, "passphraseSealed"] : [...DEVICE_ENVELOPE_KEYS])
+  if (sealed && value.passphraseSealed !== true) throw new Error("Unsupported device envelope")
   if (value.version !== 1 || value.kind !== "device-share" || value.algorithm !== "AES-256-GCM" || value.kdf !== "HKDF-SHA-256") {
     throw new Error("Unsupported device envelope")
   }
@@ -125,6 +131,7 @@ export function parseDeviceShareEnvelope(value: unknown): DeviceShareEnvelope {
   return {
     version: 1, kind: "device-share", algorithm: "AES-256-GCM", kdf: "HKDF-SHA-256",
     context, credentialId: value.credentialId, saltHex: value.saltHex, ivHex: value.ivHex, ciphertextHex: value.ciphertextHex,
+    ...(sealed ? { passphraseSealed: true as const } : {}),
   }
 }
 
@@ -132,6 +139,7 @@ function deviceAad(envelope: Omit<DeviceShareEnvelope, "ciphertextHex">): Uint8A
   return new TextEncoder().encode(JSON.stringify([
     "bitbudget-device-share", envelope.version, envelope.kind, envelope.algorithm, envelope.kdf,
     envelope.context, envelope.credentialId, envelope.saltHex, envelope.ivHex,
+    ...(envelope.passphraseSealed ? [true] : []),
   ]))
 }
 
@@ -154,6 +162,7 @@ export async function wrapDeviceShare(input: {
   context: ShareCustodyContext
   credentialId: string
   prfOutput: Uint8Array
+  passphraseSealed?: boolean
 }): Promise<DeviceShareEnvelope> {
   assertShareBytes(input.share)
   const context = parseShareCustodyContext(input.context)
@@ -164,6 +173,7 @@ export async function wrapDeviceShare(input: {
     context, credentialId: input.credentialId,
     saltHex: uint8ToHex(crypto.getRandomValues(new Uint8Array(32))),
     ivHex: uint8ToHex(crypto.getRandomValues(new Uint8Array(12))),
+    ...(input.passphraseSealed ? { passphraseSealed: true as const } : {}),
   }
   const plaintext = custodyBytes(input.share)
   try {

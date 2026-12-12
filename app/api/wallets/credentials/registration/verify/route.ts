@@ -11,6 +11,8 @@ export async function POST(request: Request) {
     const origin = requireWalletOrigin(request)
     await requireCustodyTier(userId)
     const body = await walletBody(request, registrationVerifySchema)
-    return registrationVerify(userId, body.network, origin, body.challengeId, body.response)
+    return registrationVerify(userId, body.network, origin, body.challengeId, body.response, {
+      passphrase: body.passphrase, walletId: body.walletId,
+    })
   })
 }

@@ -37,11 +37,20 @@ export const authenticationResponseSchema = z.object({
   }).strict(),
 }).strict().refine(value => value.id === value.rawId)
 
-export const registrationOptionsSchema = z.object({ network: testNetworkSchema }).strict()
+export const registrationOptionsSchema = z.object({
+  network: testNetworkSchema,
+  role: z.enum(["platform", "backup"]).default("platform"),
+  degraded: z.boolean().default(false),
+  replace: z.boolean().default(false),
+  grantId: z.string().uuid().optional(),
+  walletId: z.string().uuid().optional(),
+}).strict()
 export const registrationVerifySchema = z.object({
   network: testNetworkSchema,
   challengeId: z.string().uuid(),
   response: registrationResponseSchema,
+  passphrase: z.string().min(8).max(128).optional(),
+  walletId: z.string().uuid().optional(),
 }).strict()
 const createAuthentication = z.object({ network: testNetworkSchema, operation: z.literal("create") }).strict()
 const unlockAuthentication = z.object({ network: testNetworkSchema, operation: z.literal("unlock"), walletId: z.string().uuid() }).strict()
