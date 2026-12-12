@@ -28,6 +28,11 @@ export type TransactionSource =
   | "deficit_cover"
   | "envelope_transfer_in"
   | "envelope_transfer_out"
+  | "btc_sale_conversion"
+  | "loan_open"
+  | "loan_roll"
+  | "loan_payoff"
+  | "loan_liquidation"
   | "shopping_own_expense"
   | "shopping_advance_out"
   | "shopping_advance_recovery"
@@ -70,6 +75,8 @@ export interface PendingTransaction {
   source: TransactionSource
   payee: string
   amount: number
+  /** Money out, or money in. Missing values are expenses. */
+  type?: "expense" | "credit"
   date: string
   notes?: string | null
   suggestedEnvelopeId: string | null
