@@ -55,7 +55,7 @@ export function WalletLedgerSettingsPane({
     <section className="grid gap-4 lg:grid-cols-2" aria-label="Wallet budget settings">
       <form className="rounded-2xl border border-border bg-[#0D0D0D] p-4 sm:p-6" onSubmit={(e) => { e.preventDefault(); void save() }}>
         <h3 className="font-semibold">Where this wallet&apos;s money shows up</h3>
-        <p className="mt-1 text-sm text-muted-foreground">Sends come out of one envelope. Receives can grow Savings or stay in that envelope.</p>
+            <p className="mt-1 text-sm text-muted-foreground">Sends come out of one envelope. Receives can grow Savings or stay in that envelope. These choices are saved to your account so your other devices pick them up.</p>
         <div className="mt-4 grid gap-4">
           <div className="grid gap-1.5">
             <label htmlFor="custody-envelope" className="text-sm font-medium">Spending envelope</label>

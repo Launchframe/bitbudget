@@ -666,6 +666,7 @@ model WalletAccount {
   updatedAt           DateTime @updatedAt
   cosigner            WalletCosigner?
   provisioning        WalletProvisioning?
+  watchBundle         WalletWatchBundle?
 
   @@index([userId, createdAt])
 }
@@ -748,6 +749,19 @@ model WalletProvisioning {
   expiresAt           DateTime
   createdAt           DateTime @default(now())
   wallet              WalletAccount @relation(fields: [walletId], references: [id], onDelete: Cascade)
+}
+
+/// Opaque privacy-key ciphertext of one custody wallet's budget routing.
+/// The server stores and compares revisions; it cannot decrypt the blob.
+model WalletWatchBundle {
+  walletId            String   @id
+  userId              String
+  ciphertext          Bytes
+  revision            Int      @default(0)
+  updatedAt           DateTime @updatedAt
+  wallet              WalletAccount @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model WalletNonceUse {
