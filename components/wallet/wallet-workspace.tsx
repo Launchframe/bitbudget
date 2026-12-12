@@ -8,7 +8,7 @@ import { findSavingsEnvelope } from "@/lib/savings-ui-metrics"
 import { formatBtcAmountFromSats, formatUsdPrecise } from "@/lib/data"
 import { decryptField } from "@/lib/crypto"
 import { openWalletCustodyStore, type StoredWalletCustody } from "@/lib/wallet/wallet-idb"
-import { defaultLedgerSettings, loadLedgerSettings, saveLedgerSettings, type CustodyLedgerSettings } from "@/lib/wallet/ledger-settings"
+import { defaultLedgerSettings, saveLedgerSettings, syncLedgerSettings, type CustodyLedgerSettings } from "@/lib/wallet/ledger-settings"
 import { fetchCustodyBalance, syncCustodyWallet, type CustodyBalance } from "@/lib/wallet/custody-sync"
 import { EsploraClient } from "@/lib/wallets/esplora-client"
 import type { SyncProgress } from "@/lib/wallets/xpub-sync"
@@ -96,7 +96,7 @@ export default function WalletWorkspace({
             found = await store.recordRecoveryVerification(wallet.id, found.revision, wallet.recoveryVerifiedAt)
           }
         }
-        const loaded = await loadLedgerSettings(userId, key, wallet.id, wallet.network)
+        const loaded = await syncLedgerSettings(userId, key, wallet.id, wallet.network, "open")
         if (cancelled) return
         setRecord(found)
         setSettings(loaded)
@@ -126,7 +126,8 @@ export default function WalletWorkspace({
     const key = getPrivacyKey()
     if (!key) throw new Error("Unlock your privacy key to change wallet settings.")
     try {
-      const next = await saveLedgerSettings(userId, key, wallet.id, wallet.network, patch)
+      await saveLedgerSettings(userId, key, wallet.id, wallet.network, patch)
+      const next = await syncLedgerSettings(userId, key, wallet.id, wallet.network, "save")
       if (alive.current) setSettings(next)
       return next
     } finally { key.fill(0) }

@@ -144,15 +144,13 @@ Monthly Income (see A4). Review inbox label: "BitBudget wallet". Distinguishing
 the two lets analytics and support tell "you spent from your wallet" from
 "a wallet you only watch moved coins" without decrypting anything.
 
-### B3. Wallet ledger settings are device-local and encrypted, not server-synced yet
+### B3. Wallet ledger settings started device-local
 `lib/wallet/ledger-settings.ts` stores `{ defaultEnvelopeId, receiveMode,
 explorerBaseUrl, gapLimit, lastSyncAt }` per wallet in `localStorage`, encrypted
-with the privacy key (`encryptField`/`decryptField`). The plan called for an
-encrypted watch bundle synced via the server; that API is **not** in this slice.
-Consequence: a user who opens the wallet on a second device must re-pick the
-envelope and explorer there until the bundle sync lands. The watch seed
-itself already lives in the recovery file and the custody IndexedDB record,
-so nothing custodial depends on this.
+with the privacy key (`encryptField`/`decryptField`). Account sync of that
+record landed in the watch-bundle slice (C1). The watch seed itself stays in
+the recovery file and the custody IndexedDB record; the bundle is routing
+only.
 
 ### B4. Default explorer per network
 mainnet `https://mempool.space`, signet `/signet`, testnet `/testnet`,
@@ -240,7 +238,7 @@ co-signer but never blocks recovery or export.
   policy-only. The single-lineage coin evidence check shipped instead (B12);
   a Blake2b-side indexer is a prerequisite for the isolation validator and
   none is connected yet.
-- **Encrypted watch bundle API:** see B3.
+- **Encrypted watch bundle API:** landed as C1.
 - **Passphrase gate on server co-sign:** the maintainer's decision is recorded;
   this slice gates co-signing on the passkey grant only. Adding the
   passphrase (and wrapping Share A when a backup passkey exists) fits behind
@@ -338,3 +336,16 @@ On 2026-12-10 the pinned Docker build (`pnpm wallet-mpc:build`) completed
 locally. The four suites that import `wallet-mpc/pkg` then passed, along with
 the rest of the wallet Vitest set (533 tests). `wallet-mpc/pkg` stays
 gitignored. Vercel still fails until the deploy step produces that artifact.
+
+## Slice: deferred B10 follow-ups (2026-12-12)
+
+### C1. Watch bundle syncs routing ciphertext, not the watch seed
+`WalletWatchBundle` stores one opaque `encryptField` string per custody wallet
+plus a revision. `GET`/`POST /api/wallets/[id]/watch-bundle` are session- and
+origin-scoped and are **not** tier-gated, so a lapsed plan can still move
+receives to the right place. The server never decrypts the blob. Compare-and-swap
+on `expectedRevision` returns the current ciphertext instead of overwriting it;
+the client then shows the account copy and asks the user to review. `lastSyncAt`
+stays on the device. A failed push while opening the wallet keeps the local
+copy; a failed push while saving tells the user the choice is on this device
+only. The seed, shares, and address indexes are not in the bundle.
