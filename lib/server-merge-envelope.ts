@@ -128,7 +128,9 @@ export async function mergeEnvelopeRecords(
       fromEnvelopeId,
       intoEnvelopeId,
     )
-    if (rewritten !== rule.distributionConfig) {
+    // `null` is a JsonValue but not a Prisma JSON input. Unchanged null configs
+    // never reach this branch (`rewritten` stays the same reference).
+    if (rewritten !== rule.distributionConfig && rewritten !== null) {
       await tx.recurringFundingRule.update({
         where: { id: rule.id },
         data: { distributionConfig: rewritten },
