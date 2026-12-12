@@ -49,6 +49,8 @@ test.describe("Recurring funding rules", () => {
         frequency: "monthly",
         enabled: true,
         nextRunAt: new Date(Date.UTC(2026, 6, 1, 12, 0, 0)),
+        monthDayKind: "day_of_month",
+        monthDayValue: 1,
         distributionConfig: {
           distributionBehavior: "set_to_budget",
           fundOverageFromSavings: false,
@@ -83,6 +85,8 @@ test.describe("Recurring funding rules", () => {
         frequency: "monthly",
         enabled: true,
         nextRunAt: new Date(Date.UTC(2020, 0, 1, 12, 0, 0)),
+        monthDayKind: "day_of_month",
+        monthDayValue: 1,
         distributionConfig: {
           distributionBehavior: "set_to_budget",
           fundOverageFromSavings: false,
@@ -120,6 +124,8 @@ test.describe("Recurring funding rules", () => {
         frequency: "monthly",
         enabled: false,
         nextRunAt: new Date(Date.UTC(2020, 0, 1, 12, 0, 0)),
+        monthDayKind: "day_of_month",
+        monthDayValue: 1,
         distributionConfig: {
           distributionBehavior: "set_to_budget",
           fundOverageFromSavings: false,

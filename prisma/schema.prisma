@@ -345,6 +345,10 @@ model RecurringFundingRule {
   nextRunAt          DateTime
   lastRunAt          DateTime?
   enabled            Boolean   @default(true)
+  /// day_of_month | days_before_month_end — null for weekly / bimonthly (14-day)
+  monthDayKind       String?
+  /// Absolute day 1–31, or n >= 0 days before month end
+  monthDayValue      Int?
   createdAt          DateTime  @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -455,6 +459,10 @@ model RecurringTransaction {
   nextDueDate DateTime
   endDate     DateTime?
   active      Boolean   @default(true)
+  /// day_of_month | days_before_month_end — null for weekly / biweekly
+  monthDayKind  String?
+  /// Absolute day 1–31, or n >= 0 days before month end
+  monthDayValue Int?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

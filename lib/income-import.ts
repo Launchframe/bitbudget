@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client"
+import { lastDayOfMonthUtc } from "@/lib/calendar-schedule"
 import { prisma } from "@/lib/db"
 import { getBtcPriceForDate, usdToSats } from "@/lib/btc-price"
 import {
@@ -231,7 +232,8 @@ export function resolveImportPayDay(payDays: readonly number[]): number {
 }
 
 function clampDay(year: number, month: number, day: number): string {
-  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate()
+  // `month` is 1-based calendar month (January = 1).
+  const lastDay = lastDayOfMonthUtc(year, month - 1)
   const d = Math.min(day, lastDay)
   return `${year}-${String(month).padStart(2, "0")}-${String(d).padStart(2, "0")}`
 }

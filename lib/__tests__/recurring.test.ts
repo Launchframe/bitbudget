@@ -47,15 +47,24 @@ describe("advanceDate", () => {
 
   it("advances month for monthly", () => {
     const start = new Date(Date.UTC(2026, 0, 15, 12, 0, 0))
-    const out = advanceDate(start, "monthly")
+    const out = advanceDate(start, "monthly", { kind: "day_of_month", day: 15 })
     expect(out.getUTCFullYear()).toBe(2026)
     expect(out.getUTCMonth()).toBe(1)
     expect(out.getUTCDate()).toBe(15)
   })
 
+  it("monthly absolute 31 clamps then snaps back", () => {
+    const jan31 = new Date(Date.UTC(2026, 0, 31, 12, 0, 0))
+    const anchor = { kind: "day_of_month" as const, day: 31 }
+    const feb = advanceDate(jan31, "monthly", anchor)
+    expect(feb.toISOString()).toBe("2026-02-28T12:00:00.000Z")
+    const mar = advanceDate(feb, "monthly", anchor)
+    expect(mar.toISOString()).toBe("2026-03-31T12:00:00.000Z")
+  })
+
   it("advances year for annual", () => {
     const start = new Date(Date.UTC(2025, 5, 1))
-    const out = advanceDate(start, "annual")
+    const out = advanceDate(start, "annual", { kind: "day_of_month", day: 1 })
     expect(out.getUTCFullYear()).toBe(2026)
     expect(out.getUTCMonth()).toBe(5)
   })
@@ -77,6 +86,8 @@ describe("processRecurringTransactions", () => {
     notes: null,
     cadence: "weekly",
     endDate: null,
+    monthDayKind: null as string | null,
+    monthDayValue: null as number | null,
   }
 
   beforeEach(() => {

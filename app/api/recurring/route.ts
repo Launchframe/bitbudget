@@ -1,5 +1,12 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
+import {
+  cadenceUsesMonthDayAnchor,
+  defaultMonthDayAnchorFromDate,
+  monthDayAnchorFromFields,
+  monthDayFieldsFromAnchor,
+  parseMonthDayAnchor,
+} from "@/lib/calendar-schedule"
 import { prisma } from "@/lib/db"
 import { advanceDate } from "@/lib/recurring"
 import type { Cadence } from "@/lib/recurring"
@@ -38,6 +45,8 @@ export async function GET() {
     nextDueDate: r.nextDueDate.toISOString().split("T")[0],
     endDate: r.endDate?.toISOString().split("T")[0] ?? null,
     active: r.active,
+    monthDayKind: r.monthDayKind,
+    monthDayValue: r.monthDayValue,
     createdAt: r.createdAt.toISOString(),
     notes: r.notes ?? null,
   }))
@@ -52,7 +61,19 @@ export async function POST(req: NextRequest) {
   }
 
   const body = await req.json()
-  const { payee, amount, type, envelopeId, cadence, startDate, endDate, tags, notes } = body
+  const {
+    payee,
+    amount,
+    type,
+    envelopeId,
+    cadence,
+    startDate,
+    endDate,
+    tags,
+    notes,
+    monthDayKind,
+    monthDayValue,
+  } = body
 
   if (!payee || !amount || !type || !envelopeId || !cadence || !startDate) {
     return NextResponse.json({ error: "Missing required fields" }, { status: 400 })
@@ -97,7 +118,22 @@ export async function POST(req: NextRequest) {
 
   const userId = session.user.id
   const absAmount = Math.abs(typeof amount === "number" ? amount : Number(amount))
-  const nextDue = advanceDate(firstDate, cadence as Cadence)
+
+  let monthDayFields: { monthDayKind: string | null; monthDayValue: number | null } = {
+    monthDayKind: null,
+    monthDayValue: null,
+  }
+  let scheduleAnchor = null as ReturnType<typeof parseMonthDayAnchor>
+  if (cadenceUsesMonthDayAnchor(cadence)) {
+    const parsedAnchor = parseMonthDayAnchor({ monthDayKind, monthDayValue })
+    if ((monthDayKind !== undefined || monthDayValue !== undefined) && !parsedAnchor) {
+      return NextResponse.json({ error: "Invalid monthDayKind / monthDayValue" }, { status: 400 })
+    }
+    scheduleAnchor = parsedAnchor ?? defaultMonthDayAnchorFromDate(firstDate)
+    monthDayFields = monthDayFieldsFromAnchor(scheduleAnchor)
+  }
+
+  const nextDue = advanceDate(firstDate, cadence as Cadence, scheduleAnchor)
   const dateStr = firstDate.toISOString().split("T")[0]
   const btcPrice = await getBtcPriceForDate(dateStr)
   const normalizedPayee = payee.trim()
@@ -116,6 +152,8 @@ export async function POST(req: NextRequest) {
         cadence,
         nextDueDate: nextDue,
         endDate: parsedEndDate,
+        monthDayKind: monthDayFields.monthDayKind,
+        monthDayValue: monthDayFields.monthDayValue,
       },
     })
 
@@ -166,7 +204,19 @@ export async function PUT(req: NextRequest) {
   }
 
   const body = await req.json()
-  const { id, payee, amount, type, envelopeId, cadence, endDate, tags, notes } = body
+  const {
+    id,
+    payee,
+    amount,
+    type,
+    envelopeId,
+    cadence,
+    endDate,
+    tags,
+    notes,
+    monthDayKind,
+    monthDayValue,
+  } = body
 
   if (typeof id !== "string" || id.trim().length === 0) {
     return NextResponse.json({ error: "Missing id" }, { status: 400 })
@@ -225,6 +275,24 @@ export async function PUT(req: NextRequest) {
   const normalizedEndDate =
     endDate !== undefined && endDate !== null ? parseCalendarDateString(endDate) : null
 
+  const nextCadence = typeof cadence === "string" ? cadence : rec.cadence
+  let monthDayUpdate: { monthDayKind: string | null; monthDayValue: number | null } | undefined
+  if (monthDayKind !== undefined || monthDayValue !== undefined || cadence !== undefined) {
+    if (cadenceUsesMonthDayAnchor(nextCadence)) {
+      const parsedAnchor = parseMonthDayAnchor({ monthDayKind, monthDayValue })
+      if ((monthDayKind !== undefined || monthDayValue !== undefined) && !parsedAnchor) {
+        return NextResponse.json({ error: "Invalid monthDayKind / monthDayValue" }, { status: 400 })
+      }
+      const anchor =
+        parsedAnchor ??
+        monthDayAnchorFromFields(rec.monthDayKind, rec.monthDayValue) ??
+        defaultMonthDayAnchorFromDate(rec.nextDueDate)
+      monthDayUpdate = monthDayFieldsFromAnchor(anchor)
+    } else {
+      monthDayUpdate = { monthDayKind: null, monthDayValue: null }
+    }
+  }
+
   const updated = await prisma.recurringTransaction.update({
     where: { id: normalizedId },
     data: {
@@ -236,6 +304,7 @@ export async function PUT(req: NextRequest) {
       ...(endDate !== undefined && { endDate: normalizedEndDate }),
       ...(tags !== undefined && { tags: JSON.stringify(tags) }),
       ...(notes !== undefined && { notes: notes ?? null }),
+      ...(monthDayUpdate !== undefined && monthDayUpdate),
     },
     include: { envelope: { select: { name: true, color: true } } },
   })

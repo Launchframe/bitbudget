@@ -50,9 +50,27 @@ describe("nextRunFromFrequency", () => {
     expect(nextRunFromFrequency("unknown", base).toISOString()).toBe("2026-02-14T12:00:00.000Z")
   })
 
-  it("monthly from Jan 31 wraps via UTC month overflow", () => {
+  it("monthly from Jan 31 clamps to Feb 28 (not March)", () => {
     const jan31 = new Date(Date.UTC(2026, 0, 31, 12, 0, 0))
-    const next = nextRunFromFrequency("monthly", jan31)
-    expect(next.getUTCMonth()).toBe(2)
+    const next = nextRunFromFrequency("monthly", jan31, { kind: "day_of_month", day: 31 })
+    expect(next.toISOString()).toBe("2026-02-28T12:00:00.000Z")
+  })
+
+  it("monthly absolute 31 snaps back after February", () => {
+    const feb28 = new Date(Date.UTC(2026, 1, 28, 12, 0, 0))
+    const mar = nextRunFromFrequency("monthly", feb28, { kind: "day_of_month", day: 31 })
+    expect(mar.toISOString()).toBe("2026-03-31T12:00:00.000Z")
+  })
+
+  it("every_3mo from Jan 31 clamps to Apr 30", () => {
+    const jan31 = new Date(Date.UTC(2026, 0, 31, 12, 0, 0))
+    const next = nextRunFromFrequency("every_3mo", jan31, { kind: "day_of_month", day: 31 })
+    expect(next.toISOString()).toBe("2026-04-30T12:00:00.000Z")
+  })
+
+  it("every_2mo from Jan 31 → Mar 31", () => {
+    const jan31 = new Date(Date.UTC(2026, 0, 31, 12, 0, 0))
+    const next = nextRunFromFrequency("every_2mo", jan31, { kind: "day_of_month", day: 31 })
+    expect(next.toISOString()).toBe("2026-03-31T12:00:00.000Z")
   })
 })
