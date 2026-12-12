@@ -737,6 +737,13 @@ model WalletCosigner {
   walletId            String   @id
   encryptedShare      Bytes
   encryptionVersion   Int      @default(1)
+  // Encrypted refresh state for B. The live share stays in encryptedShare until recovery commits.
+  repairState         Bytes?
+  // New share B, already wrapped, promoted only when the new passkey is stored.
+  pendingShare        Bytes?
+  // Public package that matches pendingShare. The group output key does not change.
+  pendingPublicPackage Bytes?
+  repairExpiresAt     DateTime?
   createdAt           DateTime @default(now())
   wallet              WalletAccount @relation(fields: [walletId], references: [id], onDelete: Cascade)
 }

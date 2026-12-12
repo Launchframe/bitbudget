@@ -227,13 +227,9 @@ co-signer but never blocks recovery or export.
   re-wrap of Share A for the new PRF output. Not started; the existing single
   PRF credential path is unchanged. Product decision (platform first, plain-
   English degraded-security opt-in) stands as the target.
-- **B+C lost-device recovery and new-device enrolment:** requires a server flow
-  that re-shares to a fresh device without ever holding two shares at once.
-  Design intent: the recovery file (C) plus a fresh passkey on the new device
-  run a *re-DKG* with the server (B) as the second honest participant; the old
-  A share is revoked by rotating the group key. Not built; the Security tab
-  says recovery currently means "import the recovery file into a wallet that
-  supports it".
+- **B+C lost-device recovery and new-device enrolment:** landed as C4. Repair
+  plus a distributed refresh keeps the group key. Rotating that key was
+  rejected because it would orphan coins already received.
 - **Lineage-isolation evidence for `evaluateTransactionIsolation`:** still
   policy-only. The single-lineage coin evidence check shipped instead (B12);
   a Blake2b-side indexer is a prerequisite for the isolation validator and
@@ -388,3 +384,23 @@ pending replacement, matched by credential id. Setup does not fall back to a
 security key on its own. After a `not-supported` result, the user can choose
 that weaker passkey; the server stores `degraded: true`. There is still no
 password-only device share.
+
+### C4. Lost-device recovery keeps the group key and still holds only share B
+Repair (helpers B and C) reproduces share A. A distributed refresh among the
+new A, B, and C then retires every previous share. The group output key stays
+the same, so received coins stay spendable. A trusted-dealer refresh is not
+used. The server holds only share B: the refresh round-1 secret is wrapped as
+`dkg-state` and deleted when the new share is stored aside in `pendingShare`.
+The live `encryptedShare` is replaced only in the same transaction that
+revokes the old platform passkey and stores the new one. That transaction
+does not return a wallet-creation grant.
+
+The new device writes its envelope locally before that transaction when a
+custody record already exists (`pendingDeviceShare`). A browser with no
+record holds the envelope in memory and writes it only after the server
+commits, because a local wallet cannot be reset. The old recovery file dies
+with the refresh; the user downloads a new one. If the co-signer is down,
+B+C repair cannot run — two helpers are required — so the recovery file
+alone cannot move funds. Recovery routes stay ungated. A spending passphrase,
+when one is set, is required so the new share B can be sealed again. Mainnet
+recovery is not offered until that network is enabled.

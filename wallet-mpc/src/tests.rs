@@ -659,3 +659,71 @@ fn unified_other_modes_single_out_of_range_and_script_domains() {
         );
     }
 }
+
+#[test]
+fn repair_recreates_share_a_and_refresh_keeps_the_group_key() {
+    let mut shares = dkg();
+    let public = shares[&Participant::A].public_package().clone();
+    let old_output = public.output_key().unwrap();
+    let old_a = shares[&Participant::A].export_secret_share().unwrap();
+    let helper_b = repair::RepairHelper::start(&shares[&Participant::B]).unwrap();
+    let helper_c = repair::RepairHelper::start(&shares[&Participant::C]).unwrap();
+    let delta_for_b = helper_c.delta_for(Participant::B).unwrap();
+    let delta_for_c = helper_b.delta_for(Participant::C).unwrap();
+    let sigma_b = helper_b.sigma(Participant::C, &delta_for_b).unwrap();
+    let sigma_c = helper_c.sigma(Participant::B, &delta_for_c).unwrap();
+    let repaired = repair::repair_share_a(&public, &sigma_b, &sigma_c).unwrap();
+    assert_eq!(repaired.export_secret_share().unwrap().as_slice(), old_a.as_slice());
+
+    let refresh: Vec<_> = IDS
+        .into_iter()
+        .map(|id| (id, repair::RefreshRound1::start(id).unwrap()))
+        .collect();
+    let packages: Vec<_> = refresh
+        .iter()
+        .map(|(id, state)| (*id, state.package().unwrap()))
+        .collect();
+    let mut incoming: BTreeMap<Participant, Vec<(Participant, Vec<u8>)>> = BTreeMap::new();
+    let mut round2 = Vec::new();
+    for (id, state) in refresh {
+        let peers = packages
+            .iter()
+            .filter(|(peer, _)| *peer != id)
+            .cloned()
+            .collect();
+        let (state, outgoing) = state.advance(peers).unwrap();
+        round2.push((id, state));
+        for (recipient, bytes) in outgoing {
+            incoming.entry(recipient).or_default().push((id, bytes));
+        }
+    }
+    let refreshed: BTreeMap<_, _> = round2
+        .into_iter()
+        .map(|(id, state)| {
+            (
+                id,
+                state
+                    .finish(incoming.remove(&id).unwrap(), shares.remove(&id).unwrap())
+                    .unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        refreshed[&Participant::A].public_package().output_key().unwrap(),
+        old_output
+    );
+    assert_ne!(
+        refreshed[&Participant::A].export_secret_share().unwrap().as_slice(),
+        old_a.as_slice()
+    );
+    assert!(
+        WalletShare::import_secret_share(Participant::A, &old_a, refreshed[&Participant::A].public_package().clone())
+            .is_err()
+    );
+    let digest = [7u8; 32];
+    let (session, signatures) = signing(&refreshed, [Participant::A, Participant::B], digest);
+    let signature = session
+        .aggregate(refreshed[&Participant::A].public_package(), signatures)
+        .unwrap();
+    verify_independent(refreshed[&Participant::A].public_package(), digest, signature);
+}

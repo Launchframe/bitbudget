@@ -10,6 +10,7 @@ use zeroize::Zeroizing;
 use crate::{
     DkgRound1, DkgRound2, Error, Participant, PublicPackage, Round2Messages, SigningNonce,
     SigningSession, WalletShare,
+    repair::{self, RefreshMessages},
     unified::{SpendContext, UnifiedSighash},
 };
 
@@ -379,4 +380,121 @@ pub fn unified_sighash(
         .digest(input as usize, spend_context)
         .map_err(js)?
         .to_vec())
+}
+
+#[wasm_bindgen]
+pub struct WasmRepairHelper(repair::RepairHelper);
+
+#[wasm_bindgen]
+impl WasmRepairHelper {
+    #[wasm_bindgen(constructor)]
+    pub fn new(id: u16, share: &[u8], public_package: &[u8]) -> JsResult<Self> {
+        let id = participant(id)?;
+        let public = PublicPackage::deserialize(public_package).map_err(js)?;
+        let share = WalletShare::import_secret_share(id, share, public).map_err(js)?;
+        Ok(Self(repair::RepairHelper::start(&share).map_err(js)?))
+    }
+
+    pub fn delta_for(&self, peer: u16) -> JsResult<Vec<u8>> {
+        self.0.delta_for(participant(peer)?).map_err(js)
+    }
+
+    pub fn sigma(self, peer: u16, peer_delta: &[u8]) -> JsResult<Vec<u8>> {
+        self.0.sigma(participant(peer)?, peer_delta).map_err(js)
+    }
+}
+
+#[wasm_bindgen]
+pub struct WasmRefreshRound1(repair::RefreshRound1);
+
+#[wasm_bindgen]
+impl WasmRefreshRound1 {
+    #[wasm_bindgen(constructor)]
+    pub fn new(id: u16) -> JsResult<Self> {
+        Ok(Self(repair::RefreshRound1::start(participant(id)?).map_err(js)?))
+    }
+
+    pub fn package(&self) -> JsResult<Vec<u8>> {
+        self.0.package().map_err(js)
+    }
+
+    pub fn stored_package(&self, id: u16) -> JsResult<Vec<u8>> {
+        self.0.stored_package(participant(id)?).map_err(js)
+    }
+
+    pub fn export_b_state(self, from_a: &[u8], from_c: &[u8]) -> JsResult<Vec<u8>> {
+        Ok(self.0.export_state(from_a, from_c).map_err(js)?.to_vec())
+    }
+
+    pub fn restore_b_state(bytes: &[u8]) -> JsResult<Self> {
+        Ok(Self(repair::RefreshRound1::restore_state(bytes).map_err(js)?))
+    }
+
+    pub fn advance(
+        self,
+        peer_one: u16,
+        package_one: &[u8],
+        peer_two: u16,
+        package_two: &[u8],
+    ) -> JsResult<WasmRefreshRound2> {
+        let (state, outgoing) = self
+            .0
+            .advance(vec![
+                (participant(peer_one)?, package_one.to_vec()),
+                (participant(peer_two)?, package_two.to_vec()),
+            ])
+            .map_err(js)?;
+        Ok(WasmRefreshRound2 { state, outgoing })
+    }
+}
+
+#[wasm_bindgen]
+pub struct WasmRefreshRound2 {
+    state: repair::RefreshRound2,
+    outgoing: RefreshMessages,
+}
+
+#[wasm_bindgen]
+impl WasmRefreshRound2 {
+    pub fn take_message(&mut self, recipient: u16) -> JsResult<Vec<u8>> {
+        let recipient = participant(recipient)?;
+        let index = self
+            .outgoing
+            .iter()
+            .position(|(id, _)| *id == recipient)
+            .ok_or_else(|| JsError::new("message absent or already taken"))?;
+        Ok(self.outgoing.remove(index).1)
+    }
+
+    pub fn finish(
+        self,
+        share: &[u8],
+        public_package: &[u8],
+        peer_one: u16,
+        package_one: &[u8],
+        peer_two: u16,
+        package_two: &[u8],
+    ) -> JsResult<WasmWalletShare> {
+        let public = PublicPackage::deserialize(public_package).map_err(js)?;
+        let current = WalletShare::import_secret_share(self.state.participant(), share, public).map_err(js)?;
+        Ok(WasmWalletShare(
+            self.state
+                .finish(
+                    vec![
+                        (participant(peer_one)?, package_one.to_vec()),
+                        (participant(peer_two)?, package_two.to_vec()),
+                    ],
+                    current,
+                )
+                .map_err(js)?,
+        ))
+    }
+}
+
+#[wasm_bindgen]
+pub fn repair_share_a(public_package: &[u8], sigma_b: &[u8], sigma_c: &[u8]) -> JsResult<WasmWalletShare> {
+    let public = PublicPackage::deserialize(public_package).map_err(js)?;
+    Ok(WasmWalletShare(
+        repair::repair_share_a(&public, sigma_b, sigma_c).map_err(js)?,
+    ))
 }
