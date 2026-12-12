@@ -157,10 +157,12 @@ export default function WalletEntry({ userId, visible }: { userId: string; visib
               <Sparkles className="mb-3 h-6 w-6 text-[#F7931A]" aria-hidden />
               <h2 className="font-semibold">Create a BitBudget wallet</h2>
               <p className="mt-2 flex-1 text-sm leading-relaxed text-muted-foreground">A wallet protected by your device, a separate co-signer, and a recovery file. No seed phrase. Part of BitBudget Premium and the free trial.</p>
-              {capabilities?.custodyAllowed === false ? (
+              {!capabilities ? (
+                <p role="status" className="mt-4 text-sm text-muted-foreground">Checking whether this account can create a wallet…</p>
+              ) : capabilities.custodyAllowed === false ? (
                 <p role="status" className="mt-4 rounded-xl border border-border bg-[#1A1A1A] p-3 text-sm text-muted-foreground">Creating a wallet is part of Premium. Wallet tracking above stays free, and any wallet you already created here stays yours.</p>
               ) : (
-                <button type="button" disabled={!capabilities?.creationAvailable} onClick={() => { setResumeWalletId(undefined); setView("setup") }} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#F7931A] px-4 py-2.5 text-sm font-semibold text-black disabled:opacity-50 sm:w-fit"><Plus className="h-4 w-4" aria-hidden />{capabilities?.wallets.length ? "Create another wallet" : "Create wallet"}</button>
+                <button type="button" disabled={!capabilities.creationAvailable} onClick={() => { setResumeWalletId(undefined); setView("setup") }} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#F7931A] px-4 py-2.5 text-sm font-semibold text-black disabled:opacity-50 sm:w-fit"><Plus className="h-4 w-4" aria-hidden />{capabilities.wallets.length ? "Create another wallet" : "Create wallet"}</button>
               )}
             </section>
           </div>

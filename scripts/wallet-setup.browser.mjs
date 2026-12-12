@@ -23,8 +23,11 @@ const encrypted = await webcrypto.subtle.encrypt({ name: "AES-GCM", iv }, wrappi
 const interrupt = process.env.WALLET_TEST_INTERRUPT_DKG === "true"
 const unsupported = process.env.WALLET_TEST_UNSUPPORTED_PRF === "true"
 const email = `wallet-browser-${unsupported ? "unsupported-" : interrupt ? "resume-" : ""}${fixture}@bitbudget.test`
+// Custody creation is Premium/Trial-gated. Browser proofs must exercise that path,
+// not the free-tier upgrade note that replaced "Create wallet" after tier gating.
 const user = await prisma.user.create({ data: {
   email, onboardingComplete: true, walkthroughCompleted: true, opportunityCostEnabled: true,
+  premiumTrialUntil: new Date(Date.now() + 30 * 86400000),
   encryptedPrivacyKey: JSON.stringify({ iv: iv.toString("hex"), ciphertext: Buffer.from(encrypted).toString("hex") }), privacyKeySalt: salt.toString("hex"),
 } })
 await prisma.envelope.create({ data: { userId: user.id, name: "Savings", monthlyAllotment: 0, color: "#D4AF37", systemRole: "savings" } })
@@ -84,8 +87,22 @@ try {
   await page.getByRole("button", { name: "Continue", exact: true }).click()
   await page.waitForURL(url => !url.pathname.startsWith("/auth"), { timeout: 60000 })
   await page.goto(`${origin}/#/wallet`)
-  await expect(page.getByRole("button", { name: "Create wallet", exact: true })).toBeEnabled({ timeout: 90000 })
-  await page.getByRole("button", { name: "Create wallet", exact: true }).click()
+  const createWallet = page.getByRole("button", { name: "Create wallet", exact: true })
+  try {
+    await expect(createWallet).toBeEnabled({ timeout: 90000 })
+  } catch (error) {
+    const hub = await page.evaluate(async () => {
+      try {
+        const response = await fetch("/api/wallets", { credentials: "same-origin", cache: "no-store" })
+        return { status: response.status, body: await response.json() }
+      } catch (failure) {
+        return { status: 0, body: String(failure) }
+      }
+    })
+    console.log(JSON.stringify({ stage: "create-wallet-not-enabled", hub, upgradeCopy: await page.getByText(/Creating a wallet is part of Premium/).count() }))
+    throw error
+  }
+  await createWallet.click()
   await page.getByRole("button", { name: "Continue to protection" }).click()
   await page.getByLabel("Wallet name", { exact: true }).fill("Natively verified wallet")
   const password = "synthetic browser recovery password"
@@ -171,7 +188,33 @@ try {
   }, { userId: user.id, walletId: record.id, privacyKey: privacyKey.toString("hex") })
   expect(watchRecovered).toBe(true)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-  console.log(JSON.stringify({ result: "passed", browser: await browser.version(), actualWebAuthn: counts, creation: "real browser worker WASM + authenticated Next APIs + PostgreSQL", recovery: "download, failed password, re-import, actual A+C proof, reload", walletCount: 1, indexerConfigured: false, interruptedDkg, viewport: interrupt ? 320 : 390 }))
+
+  // Second custody wallet on the same account (multi-wallet hub contract).
+  await page.getByRole("button", { name: "Create another wallet", exact: true }).click()
+  await page.getByRole("button", { name: "Continue to protection" }).click()
+  await page.getByLabel("Wallet name", { exact: true }).fill("Second verified wallet")
+  const secondPassword = "synthetic second browser recovery password"
+  await page.getByLabel("Recovery password (at least 12 characters)", { exact: true }).fill(secondPassword)
+  await page.getByLabel("Confirm recovery password", { exact: true }).fill(secondPassword)
+  await page.getByRole("button", { name: "Create wallet with passkey" }).click()
+  await expect(page.getByRole("heading", { name: "Save and verify your recovery file" })).toBeVisible({ timeout: 120000 })
+  const secondRecord = await prisma.walletAccount.findFirstOrThrow({ where: { userId: user.id, id: { not: record.id } } })
+  const secondDownload = page.waitForEvent("download")
+  await page.getByRole("button", { name: "Download recovery file", exact: true }).click()
+  const secondFile = await secondDownload
+  const secondContents = await readFile(await secondFile.path(), "utf8")
+  expect(secondContents.includes(secondPassword)).toBe(false)
+  await page.getByLabel("Reopen the saved recovery file").setInputFiles({ name: secondFile.suggestedFilename(), mimeType: "application/json", buffer: Buffer.from(secondContents) })
+  await page.getByLabel("Recovery password", { exact: true }).fill(secondPassword)
+  await page.getByRole("button", { name: "Verify recovery file", exact: true }).click()
+  await expect(page.getByRole("heading", { name: "Wallet created. Recovery verified." })).toBeVisible({ timeout: 60000 })
+  await page.getByRole("button", { name: "Open wallet", exact: true }).click()
+  expect(await prisma.walletAccount.count({ where: { userId: user.id } })).toBe(2)
+  expect(secondRecord.id).not.toBe(record.id)
+  await expect(page.getByText("Second verified wallet", { exact: true })).toBeVisible({ timeout: 60000 })
+  await expect(page.getByText("Natively verified wallet", { exact: true })).toBeVisible()
+
+  console.log(JSON.stringify({ result: "passed", browser: await browser.version(), actualWebAuthn: counts, creation: "real browser worker WASM + authenticated Next APIs + PostgreSQL", recovery: "download, failed password, re-import, actual A+C proof, reload", walletCount: 2, indexerConfigured: false, interruptedDkg, viewport: interrupt ? 320 : 390 }))
   }
 } catch (error) {
   if (page) console.error(JSON.stringify({ stage: "wallet-browser-flow-failed", alerts: await page.locator('[data-wallet-setup] [role="alert"]').allTextContents().catch(() => []), code: await page.locator('[data-wallet-setup] [role="alert"]').first().getAttribute("data-wallet-error-code").catch(() => null), responses: responseStatuses, native: await page.evaluate(() => window.__walletPrfProof).catch(() => null) }))

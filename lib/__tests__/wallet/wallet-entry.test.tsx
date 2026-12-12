@@ -55,6 +55,18 @@ describe("wallet workspace layout", () => {
 })
 
 describe("wallet hub tiers", () => {
+  it("waits for capabilities before offering Create wallet", async () => {
+    let resolveRequest: (value: unknown) => void = () => {}
+    vi.spyOn(http, "walletRequest").mockReturnValue(new Promise(resolve => { resolveRequest = resolve }))
+    const view = render(<WalletEntry userId="tier-fixture" visible />)
+    expect(view.getByText(/Checking whether this account can create a wallet/)).toBeInTheDocument()
+    expect(view.queryByRole("button", { name: "Create wallet" })).toBeNull()
+    await act(async () => {
+      resolveRequest({ creationAvailable: true, custodyAllowed: true, network: "regtest", hasCredential: false, wallets: [] })
+    })
+    expect(view.getByRole("button", { name: "Create wallet" })).toBeEnabled()
+  })
+
   it("always offers wallet tracking and offers creation when the account tier allows it", async () => {
     vi.spyOn(http, "walletRequest").mockResolvedValue({ creationAvailable: true, custodyAllowed: true, network: "regtest", hasCredential: false, wallets: [] })
     const view = render(<WalletEntry userId="tier-fixture" visible />)
