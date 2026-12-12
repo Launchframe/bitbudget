@@ -24,7 +24,9 @@ import {
 } from "@/lib/subscription"
 
 const now = new Date("2026-06-15T12:00:00.000Z")
-const future = new Date("2026-12-01T00:00:00.000Z")
+// Tier checks use the wall clock. A fixed "future" date goes stale and
+// makes an active trial look expired.
+const future = new Date(Date.now() + 86_400_000)
 const past = new Date("2026-01-01T00:00:00.000Z")
 
 function mockUserTier(row: {
