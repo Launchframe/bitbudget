@@ -62,13 +62,13 @@ export function DeviceRecoveryCard({
 
   const enroll = async () => {
     setMessage(null)
-    if (!testNetwork) return
+    if (!isTestNetwork(wallet.network)) return
     if (!fileText.trim()) { setMessage({ kind: "error", text: "Choose the recovery file for this wallet." }); return }
     if (password.length < 12) { setMessage({ kind: "error", text: "Enter the recovery password for that file." }); return }
     if (armed && passphrase.trim().length < 8) { setMessage({ kind: "error", text: "Enter the spending passphrase for this wallet." }); return }
     setBusy(true)
     try {
-      const core = await import("@/wallet-mpc/pkg/wallet_mpc.js") as DeviceRecoveryCore
+      const core = await import("@/wallet-mpc/pkg/wallet_mpc.js") as unknown as DeviceRecoveryCore
       const result = await enrollRecoveredDevice({
         userId, walletId: wallet.id, fileText, recoveryPassword: password, network: wallet.network,
         ...(armed && passphrase ? { passphrase } : {}),

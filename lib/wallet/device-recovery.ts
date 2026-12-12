@@ -1,7 +1,7 @@
 import { bytesToHex, hexToBytes } from "@/lib/wallet/public-data-tools"
 import { parseRecoveryPackage, decryptRecoveryPackage, createRecoveryPackage, serializeRecoveryPackage } from "@/lib/wallet/recovery-package"
-import { wrapDeviceShare, type ShareCustodyContext } from "@/lib/wallet/client-custody"
-import { walletPasskey, type PasskeyGrant } from "@/lib/wallet/browser-passkey"
+import { walletPublicContext, wrapDeviceShare, type ShareCustodyContext } from "@/lib/wallet/client-custody"
+import { walletPasskey } from "@/lib/wallet/browser-passkey"
 import { WalletClientError, walletRequest } from "@/lib/wallet/client-http"
 import { openWalletCustodyStore } from "@/lib/wallet/wallet-idb"
 import type { WalletTestNetwork } from "@/lib/wallet/server/config"
@@ -98,7 +98,7 @@ export async function enrollRecoveredDevice(input: {
   opened.derivationSeed?.fill(0)
   let wrapped: Awaited<ReturnType<typeof wrapDeviceShare>> | null = null
   let wrotePending = false
-  const passkey: PasskeyGrant = await walletPasskey(input.network, true, input.signal, undefined, undefined, {
+  const passkey = await walletPasskey(input.network, true, input.signal, undefined, undefined, {
     recover: true, walletId: opened.context.walletId, attachment: "platform",
     beforeVerify: async (credentialId, prfOutput) => {
       wrapped = await wrapDeviceShare({ share: secretA, context: contextA, credentialId, prfOutput })
@@ -120,12 +120,12 @@ export async function enrollRecoveredDevice(input: {
       const current = await store.getWallet(opened.context.walletId)
       if (!current?.envelopes.pendingDeviceShare) throw new WalletClientError("wallet-state-changed")
       await store.replaceEnvelopes(opened.context.walletId, current.revision, {
-        ...current.envelopes, deviceShare: current.envelopes.pendingDeviceShare, pendingDeviceShare: null, recoveryPackage: recovery,
+        ...current.envelopes, deviceShare: current.envelopes.pendingDeviceShare, pendingDeviceShare: null,
       })
     } else {
       await store.createWallet({
-        context: contextA,
-        envelopes: { deviceShare: wrapped, backupDeviceShare: null, pendingDeviceShare: null, recoveryPackage: recovery },
+        context: walletPublicContext(contextA),
+        envelopes: { deviceShare: wrapped, recoveryShare: null, optionalDeviceExport: null, backupDeviceShare: null, pendingDeviceShare: null },
       })
     }
   } finally { store.close() }

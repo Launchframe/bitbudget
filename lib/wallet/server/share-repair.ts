@@ -49,8 +49,12 @@ async function readyWallet(userId: string, walletId: string, origin: string) {
     where: { id: walletId, userId, status: "ready" },
     include: { cosigner: true },
   })
-  if (!wallet?.publicPackage || !wallet.cosigner || !testNetworkSchema.safeParse(wallet.network).success) throw new WalletError(404, "wallet-not-found")
-  return wallet
+  const cosigner = wallet?.cosigner
+  if (!wallet?.publicPackage || !cosigner || !testNetworkSchema.safeParse(wallet.network).success) throw new WalletError(404, "wallet-not-found")
+  return {
+    userId: wallet.userId, id: wallet.id, network: wallet.network, outputKey: wallet.outputKey,
+    publicPackage: wallet.publicPackage, cosigner,
+  }
 }
 
 function binding(userId: string, walletId: string, network: string, publicPackage: Uint8Array) {

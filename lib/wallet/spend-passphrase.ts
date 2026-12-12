@@ -20,14 +20,22 @@ export function normalizeSpendPassphrase(value: string): string {
   return trimmed
 }
 
-export async function deriveSpendPassphraseKey(passphrase: string, salt: Uint8Array, iterations = SPEND_PASSPHRASE_ITERATIONS): Promise<Uint8Array> {
+function ownedBytes(value: Uint8Array): Uint8Array<ArrayBuffer> {
+  const copy = new Uint8Array(value.byteLength)
+  copy.set(value)
+  return copy
+}
+
+export async function deriveSpendPassphraseKey(passphrase: string, salt: Uint8Array, iterations = SPEND_PASSPHRASE_ITERATIONS): Promise<Uint8Array<ArrayBuffer>> {
   const encoded = new TextEncoder().encode(passphrase)
+  const saltBytes = ownedBytes(salt)
   try {
     const material = await crypto.subtle.importKey("raw", encoded, "PBKDF2", false, ["deriveBits"])
-    const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, material, 256)
+    const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: saltBytes, iterations }, material, 256)
     return new Uint8Array(bits)
   } finally {
     encoded.fill(0)
+    saltBytes.fill(0)
   }
 }
 
@@ -52,10 +60,11 @@ export async function spendPassphraseDigest(passphrase: string, salt: Uint8Array
 export async function sealShare(share: Uint8Array, passphrase: string, salt: Uint8Array): Promise<Uint8Array> {
   if (salt.length !== 16 || !share.length || share.length > 16_384) throw new Error("passphrase-rejected")
   const keyBytes = await deriveSpendPassphraseKey(normalizeSpendPassphrase(passphrase), salt)
+  const shareBytes = ownedBytes(share)
   try {
     const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"])
     const iv = crypto.getRandomValues(new Uint8Array(12))
-    const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, share))
+    const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, shareBytes))
     const out = new Uint8Array(1 + salt.length + iv.length + ciphertext.length)
     out[0] = 2
     out.set(salt, 1)
@@ -64,14 +73,15 @@ export async function sealShare(share: Uint8Array, passphrase: string, salt: Uin
     return out
   } finally {
     keyBytes.fill(0)
+    shareBytes.fill(0)
   }
 }
 
 export async function openSealedShare(sealed: Uint8Array, passphrase: string): Promise<Uint8Array> {
   if (sealed.length < 45 || sealed[0] !== 2) throw new Error("passphrase-rejected")
   const salt = sealed.subarray(1, 17)
-  const iv = sealed.subarray(17, 29)
-  const ciphertext = sealed.subarray(29)
+  const iv = ownedBytes(sealed.subarray(17, 29))
+  const ciphertext = ownedBytes(sealed.subarray(29))
   const keyBytes = await deriveSpendPassphraseKey(normalizeSpendPassphrase(passphrase), salt)
   try {
     const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["decrypt"])
@@ -80,6 +90,8 @@ export async function openSealedShare(sealed: Uint8Array, passphrase: string): P
     throw new Error("passphrase-rejected")
   } finally {
     keyBytes.fill(0)
+    iv.fill(0)
+    ciphertext.fill(0)
   }
 }
 
