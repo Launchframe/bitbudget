@@ -239,10 +239,9 @@ co-signer but never blocks recovery or export.
   a Blake2b-side indexer is a prerequisite for the isolation validator and
   none is connected yet.
 - **Encrypted watch bundle API:** landed as C1.
-- **Passphrase gate on server co-sign:** the maintainer's decision is recorded;
-  this slice gates co-signing on the passkey grant only. Adding the
-  passphrase (and wrapping Share A when a backup passkey exists) fits behind
-  the same `operation: "sign"` grant without protocol changes.
+- **Passphrase gate on server co-sign:** landed as C2. Wrapping Share A as
+  well, and only when a backup passkey exists, is still the backup-passkey
+  slice.
 
 ### B12. Coin evidence is re-checked before approval and again before broadcast
 `lib/wallet/spend-evidence.ts` runs inside `executeSpend` before the passkey
@@ -349,3 +348,20 @@ the client then shows the account copy and asks the user to review. `lastSyncAt`
 stays on the device. A failed push while opening the wallet keeps the local
 copy; a failed push while saving tells the user the choice is on this device
 only. The seed, shares, and address indexes are not in the bundle.
+
+### C2. A spending passphrase wraps share B before the co-signer will sign
+Version 1 co-signer envelopes (server key only) are refused with
+`passphrase-required` and the signing grant is not burned. Arming
+(`POST /api/wallets/[id]/spend-passphrase`) requires a passkey grant whose
+digest is `SHA-256(salt || PBKDF2-SHA-256(passphrase, salt, 600000))`. The
+salt is not stored in the grant row. The server unwraps share B, seals it
+with AES-GCM under that key (inner version byte 2), wraps that with the
+server key, and sets `encryptionVersion` to 2. The passphrase is not written
+to the database. Changing it requires the current passphrase, so a stolen
+passkey grant cannot rotate it. The passphrase is not part of the spend
+digest: the passkey still authorizes the exact transaction, and a wrong
+passphrase fails before the grant is burned. It is a different secret from
+the login, the privacy key, and the recovery-file password. Recovery routes
+stay ungated and do not ask for it. Arming is not tier-gated; co-signing
+still is. Share A stays wrapped by the passkey PRF only until a backup
+passkey exists.

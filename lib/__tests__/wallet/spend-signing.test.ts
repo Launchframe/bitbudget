@@ -10,6 +10,7 @@ import { cosignSpend } from "@/lib/wallet/server/signing"
 import { authenticationOptions } from "@/lib/wallet/server/credentials"
 import { WalletError } from "@/lib/wallet/server/config"
 import { hexToBytes } from "@/lib/wallet/public-data-tools"
+import { sealShare } from "@/lib/wallet/spend-passphrase"
 import { wrapCosignerShare } from "@/lib/wallet/server/encryption"
 
 const mocks = vi.hoisted(() => ({
@@ -164,19 +165,40 @@ describe("co-signer spend validation", () => {
     await expect(cosignSpend("owner", walletId, origin, commit())).rejects.toMatchObject({ code: "wallet-derivation-unsupported" })
   })
 
+  it("refuses to co-sign a share that is not wrapped by a spending passphrase, without burning the grant", async () => {
+    mocks.findGrant.mockResolvedValue({ id: grantId })
+    await expect(cosignSpend("owner", walletId, origin, commit())).rejects.toMatchObject({ status: 409, code: "passphrase-required" })
+    expect(mocks.tx).not.toHaveBeenCalled()
+  })
+
+  it("rejects a wrong spending passphrase before burning the grant", async () => {
+    mocks.findGrant.mockResolvedValue({ id: grantId })
+    const publicPackage = Buffer.from("aabbcc", "hex")
+    const publicPackageHash = createHash("sha256").update(publicPackage).digest("hex")
+    const sealed = await sealShare(randomBytes(64), "correct horse", randomBytes(16))
+    const encryptedShare = wrapCosignerShare(sealed, { userId: "owner", walletId, network: "signet", publicPackageHash, purpose: "share" })
+    mocks.findWallet.mockResolvedValueOnce({
+      id: walletId, userId: "owner", network: "signet", status: "ready", derivationContext: context.derivationContext,
+      publicPackage, cosigner: { encryptedShare, encryptionVersion: 2 },
+    })
+    await expect(cosignSpend("owner", walletId, origin, { ...commit(), passphrase: "wrong horse" })).rejects.toMatchObject({ status: 403, code: "passphrase-rejected" })
+    expect(mocks.tx).not.toHaveBeenCalled()
+  })
+
   it("burns the grant only after the co-signer share imports, before generating B nonces", async () => {
     mocks.findGrant.mockResolvedValue({ id: grantId })
     const publicPackage = Buffer.from("aabbcc", "hex")
     const publicPackageHash = createHash("sha256").update(publicPackage).digest("hex")
-    const encryptedShare = wrapCosignerShare(randomBytes(64), { userId: "owner", walletId, network: "signet", publicPackageHash, purpose: "share" })
+    const sealed = await sealShare(randomBytes(64), "correct horse", randomBytes(16))
+    const encryptedShare = wrapCosignerShare(sealed, { userId: "owner", walletId, network: "signet", publicPackageHash, purpose: "share" })
     mocks.findWallet.mockResolvedValueOnce({
       id: walletId, userId: "owner", network: "signet", status: "ready", derivationContext: context.derivationContext,
-      publicPackage, cosigner: { encryptedShare },
+      publicPackage, cosigner: { encryptedShare, encryptionVersion: 2 },
     })
     const mockShare = { free: vi.fn(), derive_child: vi.fn(() => { throw new Error("signing reached") }) }
     const importShare = vi.fn(() => mockShare)
     mocks.core.mockResolvedValueOnce({ ...fakeCore(), WasmWalletShare: { import_secret_share: importShare } })
-    const body = commit()
+    const body = { ...commit(), passphrase: "correct horse" }
     await expect(cosignSpend("owner", walletId, origin, body)).rejects.toMatchObject({ status: 400, code: "cosign-failed" })
     expect(importShare).toHaveBeenCalledTimes(1)
     expect(mocks.tx).toHaveBeenCalledTimes(1)
@@ -188,9 +210,9 @@ describe("co-signer spend validation", () => {
     mocks.findGrant.mockResolvedValue({ id: grantId })
     mocks.findWallet.mockResolvedValueOnce({
       id: walletId, userId: "owner", network: "signet", status: "ready", derivationContext: context.derivationContext,
-      publicPackage: Buffer.from("aabbcc", "hex"), cosigner: { encryptedShare: Buffer.alloc(40, 1) },
+      publicPackage: Buffer.from("aabbcc", "hex"), cosigner: { encryptedShare: Buffer.alloc(40, 1), encryptionVersion: 2 },
     })
-    await expect(cosignSpend("owner", walletId, origin, commit())).rejects.toMatchObject({ status: 503, code: "cosigner-unavailable" })
+    await expect(cosignSpend("owner", walletId, origin, { ...commit(), passphrase: "correct horse" })).rejects.toMatchObject({ status: 503, code: "cosigner-unavailable" })
     expect(mocks.tx).not.toHaveBeenCalled()
   })
 })

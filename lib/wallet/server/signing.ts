@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { prisma } from "@/lib/db"
 import { requireCreationConfig, testNetworkSchema, walletProfileId, WalletError } from "@/lib/wallet/server/config"
 import { loadWalletMpc } from "@/lib/wallet/server/mpc"
-import { unwrapCosignerShare } from "@/lib/wallet/server/encryption"
+import { openCosignerShare } from "@/lib/wallet/server/spend-passphrase"
 import { burnSigningGrantAndCommitment, requireGrant, type GrantBinding } from "@/lib/wallet/server/grants"
 import { commitmentsHashInput, spendCommitSchema, spendRequestDigest, type SpendCommit, type SpendCommitResponse } from "@/lib/wallet/spend-request"
 import { decodeSpentOutputs, decodeUnsignedTransaction } from "@/lib/wallet/spend-builder"
@@ -78,7 +78,8 @@ export async function cosignSpend(userId: string, walletId: string, origin: stri
   }
 
   const publicPackageHash = createHash("sha256").update(publicPackage).digest("hex")
-  const secret = unwrapCosignerShare(new Uint8Array(wallet.cosigner.encryptedShare), { userId, walletId, network: wallet.network, publicPackageHash, purpose: "share" })
+  if (wallet.cosigner.encryptionVersion !== 2 || !input.passphrase) throw new WalletError(409, "passphrase-required")
+  const secret = await openCosignerShare(new Uint8Array(wallet.cosigner.encryptedShare), { userId, walletId, network: wallet.network, publicPackageHash }, wallet.cosigner.encryptionVersion, input.passphrase)
   let share
   try {
     try {

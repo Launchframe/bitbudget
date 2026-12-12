@@ -62,6 +62,11 @@ function extensions(): AuthenticationExtensionsClientInputs {
 }
 
 export interface PasskeySigningScope { lineage: "sha256d" | "blake2b"; digest: string }
+export interface PasskeyArmScope { operation: "arm-passphrase"; digest: string }
+
+function isArmScope(scope: PasskeySigningScope | PasskeyArmScope): scope is PasskeyArmScope {
+  return "operation" in scope && scope.operation === "arm-passphrase"
+}
 
 /**
  * Run the passkey ceremony and return the PRF output plus a server grant.
@@ -70,12 +75,14 @@ export interface PasskeySigningScope { lineage: "sha256d" | "blake2b"; digest: s
  *  - `walletId` + `sign`: authenticate to co-sign one spend request; the grant
  *    is bound to `sign.digest` so approval covers exactly that transaction.
  */
-export async function walletPasskey(network: "signet" | "testnet4" | "regtest", hasCredential: boolean, signal?: AbortSignal, walletId?: string, sign?: PasskeySigningScope) {
+export async function walletPasskey(network: "signet" | "testnet4" | "regtest", hasCredential: boolean, signal?: AbortSignal, walletId?: string, sign?: PasskeySigningScope | PasskeyArmScope) {
   if (walletId && !hasCredential) throw new WalletClientError("credential-rejected")
   if (sign && (!walletId || !/^[0-9a-f]{64}$/.test(sign.digest))) throw new WalletClientError("invalid-signing-scope")
-  const operation = sign && walletId
-    ? { network, operation: "sign", walletId, lineage: sign.lineage, digest: sign.digest }
-    : walletId ? { network, operation: "unlock", walletId } : { network, operation: "create" }
+  const operation = sign && walletId && isArmScope(sign)
+    ? { network, operation: "arm-passphrase" as const, walletId, digest: sign.digest }
+    : sign && walletId && !isArmScope(sign)
+    ? { network, operation: "sign" as const, walletId, lineage: sign.lineage, digest: sign.digest }
+    : walletId ? { network, operation: "unlock" as const, walletId } : { network, operation: "create" as const }
   if (typeof window === "undefined" || !window.isSecureContext || typeof PublicKeyCredential === "undefined" || !navigator.credentials?.create || !navigator.credentials?.get) {
     throw new PasskeyEncryptionError("browser-unavailable")
   }

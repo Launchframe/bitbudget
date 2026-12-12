@@ -28,6 +28,8 @@ export interface ExecuteSpendInput {
   privacyKey: Uint8Array
   plan: SpendPlan
   lineage: "sha256d" | "blake2b"
+  /** Spending passphrase. Not part of the passkey digest; the co-signer checks it against share B. */
+  passphrase: string
   client: EsploraClient
   signal?: AbortSignal
   onStage?: (stage: SpendStage) => void
@@ -125,6 +127,7 @@ export async function executeSpend(input: ExecuteSpendInput): Promise<ExecuteSpe
       ...request,
       grantId: passkey.grantId,
       aCommitmentsHex: aCommitments.map((c) => bytesToHex(c)),
+      passphrase: input.passphrase,
     }, input.signal))
     if (response.walletId !== input.walletId || response.digest !== digest || response.inputs.length !== plan.inputs.length) throw new WalletClientError("wallet-response-mismatch")
 

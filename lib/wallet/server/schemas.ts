@@ -55,12 +55,18 @@ const signAuthentication = z.object({
   network: testNetworkSchema, operation: z.literal("sign"), walletId: z.string().uuid(),
   lineage: z.enum(["sha256d", "blake2b"]), digest: z.string().regex(/^[0-9a-f]{64}$/),
 }).strict()
-export const authenticationOptionsSchema = z.discriminatedUnion("operation", [createAuthentication, unlockAuthentication, signAuthentication])
+/** Passkey approval to wrap share B. The digest is {@link spendPassphraseDigest}, not a spend. */
+const armAuthentication = z.object({
+  network: testNetworkSchema, operation: z.literal("arm-passphrase"), walletId: z.string().uuid(),
+  digest: z.string().regex(/^[0-9a-f]{64}$/),
+}).strict()
+export const authenticationOptionsSchema = z.discriminatedUnion("operation", [createAuthentication, unlockAuthentication, signAuthentication, armAuthentication])
 const verification = { challengeId: z.string().uuid(), response: authenticationResponseSchema }
 export const authenticationVerifySchema = z.discriminatedUnion("operation", [
   createAuthentication.extend(verification).strict(),
   unlockAuthentication.extend(verification).strict(),
   signAuthentication.extend(verification).strict(),
+  armAuthentication.extend(verification).strict(),
 ])
 export type AuthenticationOperation = z.infer<typeof authenticationOptionsSchema>
 export const walletIdSchema = z.string().uuid()

@@ -4,6 +4,7 @@ import { useState } from "react"
 import { Download, Fingerprint, ShieldAlert, ShieldCheck, Server } from "lucide-react"
 import type { StoredWalletCustody } from "@/lib/wallet/wallet-idb"
 import { SecurityStatusBadge } from "@/components/wallet/security-status-badge"
+import { SpendPassphraseCard } from "@/components/wallet/spend-passphrase-card"
 import { RiskDisclosureModal } from "@/components/wallet/risk-disclosure-modal"
 import type { WorkspaceWallet } from "@/components/wallet/wallet-workspace"
 
@@ -86,6 +87,8 @@ export function WalletSecurityPane({ wallet, record }: { wallet: WorkspaceWallet
           </div>
         </div>
       </div>
+
+      <SpendPassphraseCard wallet={wallet} />
 
       <RiskDisclosureModal open={riskOpen} onClose={() => setRiskOpen(false)} />
     </section>

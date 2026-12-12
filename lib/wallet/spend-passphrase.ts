@@ -1,0 +1,90 @@
+import { bytesToHex, hexToBytes } from "@/lib/wallet/public-data-tools"
+
+/**
+ * Spending passphrase. It is not the login, the privacy-key passphrase, or
+ * the recovery-file password. The client and the co-signer both run this KDF;
+ * the server uses the result to unwrap share B at sign time and does not
+ * store the passphrase. A passkey grant for arming is bound to
+ * {@link spendPassphraseDigest}, which is not itself a passphrase hash a
+ * database reader can grind without the salt.
+ */
+
+export const SPEND_PASSPHRASE_ITERATIONS = 600_000
+export const SPEND_PASSPHRASE_MIN = 8
+export const SPEND_PASSPHRASE_MAX = 128
+
+export function normalizeSpendPassphrase(value: string): string {
+  const trimmed = value.normalize("NFKC").trim()
+  if (trimmed.length < SPEND_PASSPHRASE_MIN || trimmed.length > SPEND_PASSPHRASE_MAX) throw new Error("passphrase-rejected")
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) throw new Error("passphrase-rejected")
+  return trimmed
+}
+
+export async function deriveSpendPassphraseKey(passphrase: string, salt: Uint8Array, iterations = SPEND_PASSPHRASE_ITERATIONS): Promise<Uint8Array> {
+  const encoded = new TextEncoder().encode(passphrase)
+  try {
+    const material = await crypto.subtle.importKey("raw", encoded, "PBKDF2", false, ["deriveBits"])
+    const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, material, 256)
+    return new Uint8Array(bits)
+  } finally {
+    encoded.fill(0)
+  }
+}
+
+/** Domain-separated grant digest. Salt stays out of the grant row. */
+export async function spendPassphraseDigest(passphrase: string, salt: Uint8Array): Promise<string> {
+  const key = await deriveSpendPassphraseKey(passphrase, salt)
+  try {
+    const payload = new Uint8Array(salt.length + key.length)
+    payload.set(salt, 0)
+    payload.set(key, salt.length)
+    try {
+      return bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", payload)))
+    } finally {
+      payload.fill(0)
+    }
+  } finally {
+    key.fill(0)
+  }
+}
+
+/** Version 2 inner envelope: version || salt || iv || AES-GCM(share). */
+export async function sealShare(share: Uint8Array, passphrase: string, salt: Uint8Array): Promise<Uint8Array> {
+  if (salt.length !== 16 || !share.length || share.length > 16_384) throw new Error("passphrase-rejected")
+  const keyBytes = await deriveSpendPassphraseKey(normalizeSpendPassphrase(passphrase), salt)
+  try {
+    const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"])
+    const iv = crypto.getRandomValues(new Uint8Array(12))
+    const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, share))
+    const out = new Uint8Array(1 + salt.length + iv.length + ciphertext.length)
+    out[0] = 2
+    out.set(salt, 1)
+    out.set(iv, 1 + salt.length)
+    out.set(ciphertext, 1 + salt.length + iv.length)
+    return out
+  } finally {
+    keyBytes.fill(0)
+  }
+}
+
+export async function openSealedShare(sealed: Uint8Array, passphrase: string): Promise<Uint8Array> {
+  if (sealed.length < 45 || sealed[0] !== 2) throw new Error("passphrase-rejected")
+  const salt = sealed.subarray(1, 17)
+  const iv = sealed.subarray(17, 29)
+  const ciphertext = sealed.subarray(29)
+  const keyBytes = await deriveSpendPassphraseKey(normalizeSpendPassphrase(passphrase), salt)
+  try {
+    const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["decrypt"])
+    return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext))
+  } catch {
+    throw new Error("passphrase-rejected")
+  } finally {
+    keyBytes.fill(0)
+  }
+}
+
+export function spendPassphraseSalt(saltHex: string): Uint8Array {
+  const salt = hexToBytes(saltHex)
+  if (salt.length !== 16) throw new Error("passphrase-rejected")
+  return salt
+}
