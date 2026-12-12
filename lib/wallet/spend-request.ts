@@ -31,6 +31,12 @@ export const spendCommitSchema = spendRequestSchema.extend({
   grantId: z.string().uuid(),
   /** Device (participant 1) FROST commitments, one per input, in input order. */
   aCommitmentsHex: z.array(hexBytes.max(4096)).min(1).max(MAX_SPEND_INPUTS),
+  /**
+   * Spending passphrase. Checked against the wrapped co-signer share and
+   * deliberately excluded from {@link spendRequestDigest}: the passkey grant
+   * covers the transaction, and the passphrase covers the co-signer's share.
+   */
+  passphrase: z.string().min(8).max(128).optional(),
 }).strict()
 export type SpendCommit = z.infer<typeof spendCommitSchema>
 

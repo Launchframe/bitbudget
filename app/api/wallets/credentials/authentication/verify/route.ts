@@ -14,6 +14,9 @@ export async function POST(request: Request) {
       await requireCustodyTier(userId)
       return authenticationVerify(userId, body.network, origin, body.challengeId, body.response, body.walletId, { lineage: body.lineage, digest: body.digest })
     }
+    if (body.operation === "arm-passphrase") {
+      return authenticationVerify(userId, body.network, origin, body.challengeId, body.response, body.walletId, { lineage: "sha256d", digest: body.digest }, true)
+    }
     return authenticationVerify(userId, body.network, origin, body.challengeId, body.response, body.operation === "unlock" ? body.walletId : null)
   })
 }

@@ -38,6 +38,8 @@ const clientErrorCopy: Record<string, string> = {
   "spent-output-mismatch": "The co-signer could not confirm these coins belong to this wallet. Sync and try again.",
   "cosigner-unavailable": "The co-signer is temporarily unavailable. Your funds are safe; try again shortly.",
   "wallet-service-unavailable": "Wallet service is unavailable right now.",
+  "passphrase-required": "Set a spending passphrase under Security before sending.",
+  "passphrase-rejected": "That spending passphrase didn't match. Nothing was sent.",
 }
 
 const evidenceErrorCopy: Record<string, string> = {
@@ -93,6 +95,7 @@ export function WalletSendPane({
   const [recipient, setRecipient] = useState("")
   const [amount, setAmount] = useState("")
   const [sendMax, setSendMax] = useState(false)
+  const [passphrase, setPassphrase] = useState("")
   const [feeRate, setFeeRate] = useState<number | null>(null)
   const [plan, setPlan] = useState<SpendPlan | null>(null)
   const [planError, setPlanError] = useState<string | null>(null)
@@ -152,6 +155,7 @@ export function WalletSendPane({
 
   const confirm = useCallback(async () => {
     if (!record || !plan || !isTestNetwork) return
+    if (passphrase.trim().length < 8) { setSendError("Enter the spending passphrase you set under Security."); return }
     setSendError(null)
     setStage("preparing")
     const key = getPrivacyKey()
@@ -177,6 +181,7 @@ export function WalletSendPane({
         privacyKey: key,
         plan,
         lineage: "sha256d",
+        passphrase,
         client,
         onStage: (s) => { if (alive.current) setStage(s) },
       })
@@ -186,6 +191,7 @@ export function WalletSendPane({
       setRecipient("")
       setAmount("")
       setPlan(null)
+      setPassphrase("")
       onSent()
     } catch (err) {
       if (!alive.current) return
@@ -197,7 +203,7 @@ export function WalletSendPane({
       key.fill(0)
       store?.close()
     }
-  }, [record, plan, isTestNetwork, getPrivacyKey, userId, settings.explorerBaseUrl, wallet.id, wallet.network, onSent])
+  }, [record, plan, isTestNetwork, getPrivacyKey, userId, settings.explorerBaseUrl, wallet.id, wallet.network, onSent, passphrase])
 
   const usd = (sats: number) => currentPrice != null && currentPrice > 0 ? formatUsdPrecise((sats / 1e8) * currentPrice) : null
 
@@ -255,6 +261,11 @@ export function WalletSendPane({
               {plan.absorbedDustSats > 0 ? <p className="text-xs text-muted-foreground">{formatSatsInteger(plan.absorbedDustSats)} sats of leftover was too small to keep and was added to the fee.</p> : null}
               <div className="flex justify-between gap-3 border-t border-border pt-2"><dt className="text-muted-foreground">Coins used</dt><dd>{plan.inputs.length}</dd></div>
             </dl>
+            <div className="mt-4 grid gap-1.5">
+              <label htmlFor="send-passphrase" className="text-sm font-medium">Spending passphrase</label>
+              <input id="send-passphrase" type="password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} autoComplete="current-password" className="h-10 rounded-md border border-[#333] bg-[#1A1A1A] px-3 text-sm" />
+              <p className="text-xs text-muted-foreground">The passphrase from Security. It is not stored, and the co-signer will not sign without it.</p>
+            </div>
             <p className="mt-4 flex items-start gap-2 text-xs text-muted-foreground"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-200" aria-hidden />You will approve with your passkey. BitBudget&apos;s co-signer adds its share and this browser broadcasts. Bitcoin sends cannot be undone.</p>
             {stage ? <SigningPipeline currentStep={stageToStep(stage)} error={sendError} className="mt-4" /> : sendError ? <p role="alert" className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{sendError}</p> : null}
             <div className="mt-4 flex flex-col gap-2 sm:flex-row">
@@ -267,7 +278,7 @@ export function WalletSendPane({
             <h3 className="font-semibold">How sending works</h3>
             <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm text-muted-foreground">
               <li>You enter where and how much. We pick which coins to use and estimate the fee from your explorer.</li>
-              <li>You approve with your passkey. That unlocks this device&apos;s share for exactly this transaction.</li>
+              <li>You enter your spending passphrase and approve with your passkey. That unlocks this device&apos;s share for exactly this transaction.</li>
               <li>BitBudget&apos;s co-signer adds its share. It sees the transaction, not your balance or other coins.</li>
               <li>This browser assembles the final signature and broadcasts to the network through your explorer.</li>
             </ol>

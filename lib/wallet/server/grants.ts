@@ -6,7 +6,7 @@ import { testNetworkSchema, WalletError } from "@/lib/wallet/server/config"
 export interface GrantBinding {
   userId: string
   walletId: string | null
-  operation: "create" | "sign"
+  operation: "create" | "sign" | "arm-passphrase"
   network: string
   lineage: "sha256d" | "blake2b" | null
   profileId: string
@@ -14,10 +14,13 @@ export interface GrantBinding {
 }
 
 export function validateGrantBinding(binding: GrantBinding) {
-  if (!binding.userId || !binding.profileId || !["create", "sign"].includes(binding.operation) || !testNetworkSchema.safeParse(binding.network).success) {
+  if (!binding.userId || !binding.profileId || !["create", "sign", "arm-passphrase"].includes(binding.operation) || !testNetworkSchema.safeParse(binding.network).success) {
     throw new WalletError(400, "invalid-binding")
   }
   if (binding.operation === "sign" && (!binding.walletId || !binding.lineage || !binding.digest || !/^[0-9a-f]{64}$/.test(binding.digest))) {
+    throw new WalletError(400, "invalid-binding")
+  }
+  if (binding.operation === "arm-passphrase" && (!binding.walletId || binding.lineage !== null || !binding.digest || !/^[0-9a-f]{64}$/.test(binding.digest))) {
     throw new WalletError(400, "invalid-binding")
   }
   if (binding.operation === "create" && (binding.walletId !== null || binding.lineage !== null || binding.digest !== null)) {
