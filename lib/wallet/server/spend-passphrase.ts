@@ -13,6 +13,13 @@ export const armSpendPassphraseSchema = z.object({
   currentPassphrase: z.string().min(8).max(128).optional(),
 }).strict()
 
+export const checkSpendPassphraseSchema = z.object({
+  check: z.literal(true),
+  passphrase: z.string().min(8).max(128),
+}).strict()
+
+export const spendPassphrasePostSchema = z.union([armSpendPassphraseSchema, checkSpendPassphraseSchema])
+
 /**
  * Unwrap share B. Version 1 (server key only) is refused: a spending
  * passphrase has to wrap the share before the co-signer will use it.
@@ -91,4 +98,22 @@ export async function armSpendPassphrase(userId: string, walletId: string, origi
     sealed?.fill(0)
   }
   return { armed: true }
+}
+
+/** Prove the spending passphrase opens share B. Does not return the share or change it. */
+export async function checkSpendPassphrase(userId: string, walletId: string, origin: string, passphrase: string): Promise<{ ok: true }> {
+  const { origins } = requireCreationConfig()
+  if (!origins.includes(origin)) throw new WalletError(403, "origin-rejected")
+  const wallet = await prisma.walletAccount.findFirst({
+    where: { id: walletId, userId },
+    select: { network: true, publicPackage: true, cosigner: true },
+  })
+  if (!wallet?.publicPackage || !wallet.cosigner) throw new WalletError(404, "wallet-not-found")
+  if (wallet.cosigner.encryptionVersion !== 2) throw new WalletError(409, "passphrase-required")
+  const publicPackageHash = createHash("sha256").update(wallet.publicPackage).digest("hex")
+  const secret = await openCosignerShare(new Uint8Array(wallet.cosigner.encryptedShare), {
+    userId, walletId, network: wallet.network, publicPackageHash,
+  }, 2, passphrase)
+  secret.fill(0)
+  return { ok: true }
 }

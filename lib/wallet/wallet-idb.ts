@@ -17,6 +17,10 @@ export interface WalletCustodyEnvelopes {
   /** Held temporarily while setup is incomplete so interrupted DKG/download can resume; purged once recovery is verified. */
   recoveryShare: RecoveryPackage | null
   optionalDeviceExport: RecoveryPackage | null
+  /** Share A wrapped to the backup passkey. Absent on wallets created before a backup existed. */
+  backupDeviceShare: DeviceShareEnvelope | null
+  /** New device envelope written before the server revokes the old passkey. */
+  pendingDeviceShare: DeviceShareEnvelope | null
 }
 
 export interface StoredWalletCustody {
@@ -33,6 +37,9 @@ export interface StoredWalletCustody {
   watchEnvelope: WalletWatchEnvelope | null
 }
 
+/** Write shape. Older records omit the backup fields; readers always see them. */
+export type WalletEnvelopeWrite = Pick<WalletCustodyEnvelopes, "deviceShare" | "recoveryShare" | "optionalDeviceExport"> & Partial<Pick<WalletCustodyEnvelopes, "backupDeviceShare" | "pendingDeviceShare">>
+
 export interface AddressIndexReservation {
   walletId: string
   branch: "receive" | "change"
@@ -43,25 +50,34 @@ export interface AddressIndexReservation {
 }
 
 function parseEnvelopes(value: unknown, context: WalletPublicContext): WalletCustodyEnvelopes {
-  exactObject(value, ["deviceShare", "recoveryShare", "optionalDeviceExport"])
+  const extra = ["backupDeviceShare", "pendingDeviceShare"].filter(key => !!value && typeof value === "object" && Object.hasOwn(value, key))
+  exactObject(value, ["deviceShare", "recoveryShare", "optionalDeviceExport", ...extra])
   const deviceShare = value.deviceShare === null ? null : parseDeviceShareEnvelope(value.deviceShare)
   const recoveryShare = value.recoveryShare === null ? null : parseRecoveryPackage(value.recoveryShare)
   const optionalDeviceExport = value.optionalDeviceExport === null ? null : parseRecoveryPackage(value.optionalDeviceExport)
+  const backupDeviceShare = !Object.hasOwn(value, "backupDeviceShare") || value.backupDeviceShare === null ? null : parseDeviceShareEnvelope(value.backupDeviceShare)
+  const pendingDeviceShare = !Object.hasOwn(value, "pendingDeviceShare") || value.pendingDeviceShare === null ? null : parseDeviceShareEnvelope(value.pendingDeviceShare)
   if ((recoveryShare && recoveryShare.context.role !== "C") || (optionalDeviceExport && optionalDeviceExport.context.role !== "A")) {
     throw new Error("Required recovery C or optional export A has the wrong role")
   }
-  for (const envelope of [deviceShare, recoveryShare, optionalDeviceExport]) {
+  for (const envelope of [deviceShare, recoveryShare, optionalDeviceExport, backupDeviceShare, pendingDeviceShare]) {
     if (envelope && JSON.stringify(walletPublicContext(envelope.context)) !== JSON.stringify(context)) {
       throw new Error("Wallet envelope context mismatch")
     }
   }
+  const deviceParticipant = deviceShare?.context.participantId ?? optionalDeviceExport?.context.participantId
   if (deviceShare && optionalDeviceExport && deviceShare.context.participantId !== optionalDeviceExport.context.participantId) {
     throw new Error("Device share participant mismatch")
   }
-  if (recoveryShare && [deviceShare, optionalDeviceExport].some(envelope => envelope?.context.participantId === recoveryShare.context.participantId)) {
+  for (const extraShare of [backupDeviceShare, pendingDeviceShare]) {
+    if (extraShare && deviceParticipant && extraShare.context.participantId !== deviceParticipant) {
+      throw new Error("Device share participant mismatch")
+    }
+  }
+  if (recoveryShare && [deviceShare, optionalDeviceExport, backupDeviceShare, pendingDeviceShare].some(envelope => envelope?.context.participantId === recoveryShare.context.participantId)) {
     throw new Error("Recovery and device participants must differ")
   }
-  return { deviceShare, recoveryShare, optionalDeviceExport }
+  return { deviceShare, recoveryShare, optionalDeviceExport, backupDeviceShare, pendingDeviceShare }
 }
 
 function parseStoredWallet(value: unknown, accountId: string, walletId: string): StoredWalletCustody {
@@ -105,12 +121,12 @@ function incrementRevision(revision: number): number {
 }
 
 export interface WalletCustodyStore {
-  createWallet(input: { context: WalletPublicContext; envelopes: WalletCustodyEnvelopes; pendingCreation?: SealedCreationDraft; encryptedName?: string; watchEnvelope?: WalletWatchEnvelope }): Promise<StoredWalletCustody>
+  createWallet(input: { context: WalletPublicContext; envelopes: WalletEnvelopeWrite; pendingCreation?: SealedCreationDraft; encryptedName?: string; watchEnvelope?: WalletWatchEnvelope }): Promise<StoredWalletCustody>
   getWallet(walletId: string): Promise<StoredWalletCustody | null>
   completeCreation(walletId: string, expectedRevision: number): Promise<StoredWalletCustody>
   recordRecoveryVerification(walletId: string, expectedRevision: number, verifiedAt: string): Promise<StoredWalletCustody>
   purgeRecoveryShare(walletId: string): Promise<StoredWalletCustody>
-  replaceEnvelopes(walletId: string, expectedRevision: number, envelopes: WalletCustodyEnvelopes): Promise<StoredWalletCustody>
+  replaceEnvelopes(walletId: string, expectedRevision: number, envelopes: WalletEnvelopeWrite): Promise<StoredWalletCustody>
   reserveAddressIndices(walletId: string, branch: "receive" | "change", count?: number): Promise<AddressIndexReservation>
   close(): void
 }

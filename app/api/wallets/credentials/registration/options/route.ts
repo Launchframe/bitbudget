@@ -11,6 +11,8 @@ export async function POST(request: Request) {
     const origin = requireWalletOrigin(request)
     await requireCustodyTier(userId)
     const body = await walletBody(request, registrationOptionsSchema)
-    return registrationOptions(userId, body.network, origin)
+    return registrationOptions(userId, body.network, origin, {
+      role: body.role, degraded: body.degraded, replace: body.replace, grantId: body.grantId, walletId: body.walletId,
+    })
   })
 }

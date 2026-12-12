@@ -4,6 +4,7 @@ import { useState } from "react"
 import { Download, Fingerprint, ShieldAlert, ShieldCheck, Server } from "lucide-react"
 import type { StoredWalletCustody } from "@/lib/wallet/wallet-idb"
 import { SecurityStatusBadge } from "@/components/wallet/security-status-badge"
+import { BackupPasskeyCard } from "@/components/wallet/backup-passkey-card"
 import { SpendPassphraseCard } from "@/components/wallet/spend-passphrase-card"
 import { RiskDisclosureModal } from "@/components/wallet/risk-disclosure-modal"
 import type { WorkspaceWallet } from "@/components/wallet/wallet-workspace"
@@ -15,7 +16,7 @@ import type { WorkspaceWallet } from "@/components/wallet/wallet-workspace"
  * with the file plus either other share. No marketing copy that overstates
  * what the current build can do.
  */
-export function WalletSecurityPane({ wallet, record }: { wallet: WorkspaceWallet; record: StoredWalletCustody | null }) {
+export function WalletSecurityPane({ wallet, record, userId, onRecord }: { wallet: WorkspaceWallet; record: StoredWalletCustody | null; userId: string; onRecord: (record: StoredWalletCustody) => void }) {
   const [riskOpen, setRiskOpen] = useState(false)
   const hasDeviceShare = Boolean(record?.envelopes.deviceShare)
   const recoveryVerified = Boolean(record?.recoveryVerifiedAt ?? wallet.recoveryVerifiedAt)
@@ -89,6 +90,7 @@ export function WalletSecurityPane({ wallet, record }: { wallet: WorkspaceWallet
       </div>
 
       <SpendPassphraseCard wallet={wallet} />
+      <BackupPasskeyCard userId={userId} wallet={wallet} record={record} onRecord={onRecord} />
 
       <RiskDisclosureModal open={riskOpen} onClose={() => setRiskOpen(false)} />
     </section>

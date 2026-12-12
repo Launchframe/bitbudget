@@ -64,7 +64,7 @@ const compatibility: CompatibilityEntry[] = [
 
 const supportCodes = [
   ["browser-unavailable", "Passkeys are unavailable in this browser or connection. Use an updated browser and a secure connection. Local development can use localhost."],
-  ["not-supported", "The selected provider did not report the required encryption support. Check the manager and version, not just the browser name."],
+  ["not-supported", "The selected provider did not report the required encryption support. Check the manager and version, not just the browser name. For a new wallet, setup can offer a security key after you confirm that choice. It is easier to approve from somewhere else, and a password alone still cannot hold the share."],
   ["missing-output", "The passkey verification finished without the encryption result the wallet needs. Setup remains blocked."],
   ["invalid-output", "The provider returned an encryption result the wallet could not safely use. Do not try to edit or paste the result."],
 ]
@@ -124,9 +124,10 @@ export default function FaqPage() {
           <li>Keep the setup tab open while reading this guide. Note the support code, if one is shown.</li>
           <li>Check which app is actually saving or supplying the passkey. If an extension handles the request, use the browser’s provider chooser or temporarily turn off that extension’s passkey handling before retrying.</li>
           <li>For a new wallet, retry with a provider that supplies the required encryption. A device or system provider is another option to test where supported, not a guaranteed fix.</li>
+          <li>If the support code is not-supported, you can choose a security key or a passkey from another device. Setup does not make that choice for you.</li>
           <li>If an error returns you to the protection step, both recovery-password fields are kept in the open form so you can retry. BitBudget does not save them to browser storage. Closing or reloading setup means you will need to enter them again.</li>
         </ol>
-        <p className="rounded-xl border border-amber-400/25 bg-amber-400/5 p-4 text-amber-200">Do not delete an existing wallet’s passkey, clear its browser storage, or create replacement keys to fix this error. If a wallet was already created, return to its setup or recovery flow. Changing providers does not move or re-encrypt an existing device share.</p>
+        <p className="rounded-xl border border-amber-400/25 bg-amber-400/5 p-4 text-amber-200">Do not delete an existing wallet’s passkey, clear its browser storage, or create replacement keys to fix this error. If a wallet was already created, return to its setup or recovery flow. To move an existing share onto a new passkey, use the wallet Security tab. That writes the new protection before the previous passkey is turned off. A backup passkey can be added there after a spending passphrase is set.</p>
       </FaqSection>
       <FaqSection id="support-codes" title="What do the passkey support codes mean?">
         <dl className="space-y-5">{supportCodes.map(([code, description]) => <div key={code}><dt className="break-words font-mono text-sm text-foreground">{code}</dt><dd className="mt-1">{description}</dd></div>)}</dl>

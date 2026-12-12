@@ -236,7 +236,7 @@ export default function WalletWorkspace({
       {tab === "send" ? <WalletSendPane userId={userId} wallet={wallet} record={record ?? null} balance={balance} settings={settings} name={name} onSent={() => void runSyncPass()} /> : null}
       {tab === "activity" ? <WalletActivityPane userId={userId} walletId={wallet.id} balance={balance} explorerBaseUrl={settings.explorerBaseUrl} /> : null}
       {tab === "settings" ? <WalletLedgerSettingsPane settings={settings} envelopes={discretionaryEnvelopes} onSave={persistSettings} name={name} onRename={onRenamed ? rename : undefined} /> : null}
-      {tab === "security" ? <WalletSecurityPane wallet={wallet} record={record ?? null} /> : null}
+      {tab === "security" ? <WalletSecurityPane userId={userId} wallet={wallet} record={record ?? null} onRecord={setRecord} /> : null}
     </div>
   )
 }

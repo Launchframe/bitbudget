@@ -1,6 +1,6 @@
 import { walletRoute, walletUser, requireWalletOrigin, walletBody } from "@/lib/wallet/server/http"
 import { walletIdSchema } from "@/lib/wallet/server/schemas"
-import { armSpendPassphrase, armSpendPassphraseSchema, readSpendPassphraseArmed } from "@/lib/wallet/server/spend-passphrase"
+import { armSpendPassphrase, checkSpendPassphrase, readSpendPassphraseArmed, spendPassphrasePostSchema } from "@/lib/wallet/server/spend-passphrase"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -24,6 +24,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ wal
     const userId = await walletUser()
     const origin = requireWalletOrigin(request)
     const walletId = walletIdSchema.parse((await params).walletId)
-    return armSpendPassphrase(userId, walletId, origin, await walletBody(request, armSpendPassphraseSchema))
+    const body = await walletBody(request, spendPassphrasePostSchema)
+    if ("check" in body) return checkSpendPassphrase(userId, walletId, origin, body.passphrase)
+    return armSpendPassphrase(userId, walletId, origin, body)
   })
 }
