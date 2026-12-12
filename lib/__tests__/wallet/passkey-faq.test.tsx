@@ -41,6 +41,8 @@ describe("public wallet FAQ", () => {
       expect(document.getElementById(id)).not.toBeNull()
     }
     expect(document.body.textContent).toContain("Do not delete an existing wallet’s passkey")
+    expect(document.body.textContent).toContain("Setup does not make that choice for you")
+    expect(document.body.textContent).toContain("use the wallet Security tab")
     expect(document.body.textContent).toContain("Never share your password, recovery file, private keys, or raw passkey responses")
     expect(document.querySelector("form")).toBeNull()
     for (const anchor of document.querySelectorAll<HTMLAnchorElement>('a[href^="https://"]')) {
