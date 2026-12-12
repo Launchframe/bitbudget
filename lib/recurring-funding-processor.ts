@@ -14,6 +14,7 @@ import {
   type IncomeDistributionRuleConfig,
   type RebalanceRuleConfig,
 } from "@/lib/recurring-funding-config"
+import { resolveMonthDayAnchor } from "@/lib/calendar-schedule"
 import { nextRunFromFrequency } from "@/lib/recurring-funding-schedule"
 
 type DueRuleRow = {
@@ -23,6 +24,16 @@ type DueRuleRow = {
   frequency: string
   distributionConfig: Prisma.JsonValue
   nextRunAt: Date
+  monthDayKind: string | null
+  monthDayValue: number | null
+}
+
+function advanceFundingRule(rule: DueRuleRow, runAt: Date): Date {
+  return nextRunFromFrequency(
+    rule.frequency,
+    runAt,
+    resolveMonthDayAnchor(runAt, rule.monthDayKind, rule.monthDayValue),
+  )
 }
 
 export function recurringFundingBatchPeriodKey(ruleId: string, runDateUtc: Date): string {
@@ -132,7 +143,7 @@ export async function processOneRecurringFundingRule(
       where: { id: rule.id },
       data: {
         lastRunAt: runAt,
-        nextRunAt: nextRunFromFrequency(rule.frequency, runAt),
+        nextRunAt: advanceFundingRule(rule, runAt),
       },
     })
     return 0
@@ -151,7 +162,7 @@ export async function processOneRecurringFundingRule(
     where: { id: rule.id },
     data: {
       lastRunAt: runAt,
-      nextRunAt: nextRunFromFrequency(rule.frequency, runAt),
+      nextRunAt: advanceFundingRule(rule, runAt),
     },
   })
 

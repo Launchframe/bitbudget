@@ -70,6 +70,8 @@ describe("processOneRecurringFundingRule", () => {
           grossUsd: 500,
         },
         nextRunAt: asOf,
+        monthDayKind: "day_of_month",
+        monthDayValue: 10,
       },
       asOf,
     )
@@ -86,7 +88,10 @@ describe("processOneRecurringFundingRule", () => {
     expect(prisma.recurringFundingRule.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          nextRunAt: nextRunFromFrequency("monthly", asOf),
+          nextRunAt: nextRunFromFrequency("monthly", asOf, {
+            kind: "day_of_month",
+            day: 10,
+          }),
         }),
       }),
     )
@@ -108,6 +113,8 @@ describe("processOneRecurringFundingRule", () => {
           ],
         },
         nextRunAt: asOf,
+        monthDayKind: null,
+        monthDayValue: null,
       },
       asOf,
     )
@@ -135,6 +142,8 @@ describe("processOneRecurringFundingRule", () => {
         frequency: "monthly",
         distributionConfig: { not: "valid" },
         nextRunAt: asOf,
+        monthDayKind: "day_of_month",
+        monthDayValue: 10,
       },
       asOf,
     )
@@ -163,6 +172,8 @@ describe("processOneRecurringFundingRule", () => {
           grossUsd: 500,
         },
         nextRunAt: asOf,
+        monthDayKind: "day_of_month",
+        monthDayValue: 10,
       },
       asOf,
     )
