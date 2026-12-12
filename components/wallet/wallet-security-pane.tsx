@@ -5,6 +5,7 @@ import { Download, Fingerprint, ShieldAlert, ShieldCheck, Server } from "lucide-
 import type { StoredWalletCustody } from "@/lib/wallet/wallet-idb"
 import { SecurityStatusBadge } from "@/components/wallet/security-status-badge"
 import { BackupPasskeyCard } from "@/components/wallet/backup-passkey-card"
+import { DeviceRecoveryCard } from "@/components/wallet/device-recovery-card"
 import { SpendPassphraseCard } from "@/components/wallet/spend-passphrase-card"
 import { RiskDisclosureModal } from "@/components/wallet/risk-disclosure-modal"
 import type { WorkspaceWallet } from "@/components/wallet/wallet-workspace"
@@ -72,7 +73,7 @@ export function WalletSecurityPane({ wallet, record, userId, onRecord }: { walle
           <div className="min-w-0 space-y-2 text-sm text-amber-100/90">
             <p className="font-semibold text-amber-200">This is a hot wallet.</p>
             <p>Your device share is used inside this browser. That is convenient for everyday spending, but it is not the same as a hardware wallet kept offline. For long-term savings you do not plan to touch, keep most of it in a hardware wallet and track it here with its public key instead.</p>
-            <p>BitBudget runs the co-signer. We cannot take your bitcoin, but if our service were unavailable or refused to sign, you would need your recovery file and this device to move funds. Keep that file current.</p>
+            <p>BitBudget runs the co-signer. We cannot take your bitcoin. If this service is unavailable, moving funds needs your recovery file and this device. If you lose this device, the recovery file plus this service can set the wallet up on a new one. Keep that file current. After you recover, the old file stops working.</p>
           </div>
         </div>
       </div>
@@ -89,6 +90,7 @@ export function WalletSecurityPane({ wallet, record, userId, onRecord }: { walle
         </div>
       </div>
 
+      <DeviceRecoveryCard userId={userId} wallet={wallet} record={record} onRecord={onRecord} />
       <SpendPassphraseCard wallet={wallet} />
       <BackupPasskeyCard userId={userId} wallet={wallet} record={record} onRecord={onRecord} />
 

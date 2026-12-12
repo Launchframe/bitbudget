@@ -10,6 +10,7 @@ import {
 } from "@/lib/wallet/server/config"
 import { consumeGrant, requireGrant } from "@/lib/wallet/server/grants"
 import { openCosignerShare } from "@/lib/wallet/server/spend-passphrase"
+import { promoteRecoveredCosigner } from "@/lib/wallet/server/share-repair"
 import type { WalletTestNetwork } from "@/lib/wallet/server/config"
 
 export interface SigningScope { lineage: "sha256d" | "blake2b"; digest: string }
@@ -54,9 +55,11 @@ async function claimChallenge(id: string, scope: ReturnType<typeof binding>) {
   return challenge
 }
 
-export type PasskeyRegistration = { role?: "platform" | "backup"; degraded?: boolean; replace?: boolean; grantId?: string; walletId?: string }
+export type PasskeyRegistration = { role?: "platform" | "backup"; degraded?: boolean; replace?: boolean; recover?: boolean; grantId?: string; walletId?: string }
 
-function registrationAudience(input: PasskeyRegistration): "platform" | "backup" | "replace" | "degraded-platform" {
+function registrationAudience(input: PasskeyRegistration): "platform" | "backup" | "replace" | "degraded-platform" | "recover" {
+  if (input.recover && (input.role === "backup" || input.replace || input.degraded)) throw new WalletError(400, "invalid-request")
+  if (input.recover) return "recover"
   if (input.role === "backup" && input.replace) throw new WalletError(400, "invalid-request")
   if (input.role === "backup") return "backup"
   if (input.replace) return "replace"
@@ -79,6 +82,13 @@ export async function registrationOptions(userId: string, network: WalletTestNet
   } else if (audience === "replace" && !existing) {
     throw new WalletError(409, "registration-required")
   }
+  if (audience === "recover") {
+    if (!extra.walletId) throw new WalletError(400, "invalid-request")
+    const owned = await prisma.walletAccount.findFirst({ where: { id: extra.walletId, userId }, select: { id: true } })
+    if (!owned) throw new WalletError(404, "wallet-not-found")
+    const pending = await prisma.walletCosigner.findFirst({ where: { walletId: extra.walletId }, select: { pendingShare: true, repairExpiresAt: true } })
+    if (!pending?.pendingShare || !pending.repairExpiresAt || pending.repairExpiresAt.getTime() <= Date.now()) throw new WalletError(409, "repair-required")
+  }
   if ((audience === "backup" || audience === "replace") && !extra.grantId) throw new WalletError(400, "invalid-request")
   if (audience === "backup" || audience === "replace") {
     if (!extra.walletId) throw new WalletError(400, "invalid-request")
@@ -97,7 +107,7 @@ export async function registrationOptions(userId: string, network: WalletTestNet
   })
   const challenge = await prisma.walletChallenge.create({ data: {
     ...scope, challenge: options.challenge, userHandle: userHandle.toString("base64url"),
-    payloadHash: extra.grantId ? `${audience}:${extra.grantId}:${extra.walletId}` : audience,
+    payloadHash: audience === "recover" ? `recover:${extra.walletId}` : extra.grantId ? `${audience}:${extra.grantId}:${extra.walletId}` : audience,
     expiresAt: new Date(Date.now() + challengeLifetimeMs),
   } })
   return { challengeId: challenge.id, options }
@@ -120,7 +130,11 @@ export async function registrationVerify(userId: string, network: WalletTestNetw
     throw new WalletError(403, "credential-rejected")
   }
   const { credential, credentialDeviceType, credentialBackedUp } = verification.registrationInfo
-  const [kind = "platform", grantId, walletId] = (challenge.payloadHash ?? "platform").split(":")
+  const payload = (challenge.payloadHash ?? "platform").split(":")
+  const kind = payload[0] || "platform"
+  const grantId = kind === "recover" ? undefined : payload[1]
+  const walletId = kind === "recover" ? payload[1] : payload[2]
+  if (kind === "recover" && (!walletId || walletId !== extra.walletId)) throw new WalletError(400, "invalid-request")
   if ((kind === "backup" || kind === "replace") && (!grantId || !walletId || walletId !== extra.walletId)) throw new WalletError(400, "invalid-request")
   if (kind === "backup") {
     if (!walletId || !extra.passphrase) throw new WalletError(409, "passphrase-required")
@@ -137,15 +151,18 @@ export async function registrationVerify(userId: string, network: WalletTestNetw
     secret.fill(0)
   }
   const grant = await prisma.$transaction(async tx => {
-    if (kind === "replace") {
+    if (kind === "replace" || kind === "recover") {
       const revoked = await tx.walletCredential.updateMany({ where: { userId, rpId: scope.rpId, role: "platform", revokedAt: null }, data: { revokedAt: new Date() } })
-      if (revoked.count !== 1) throw new WalletError(409, "registration-required")
+      if (kind === "replace" && revoked.count !== 1) throw new WalletError(409, "registration-required")
+      if (kind === "recover" && revoked.count > 1) throw new WalletError(409, "registration-required")
     }
+    if (kind === "recover") await promoteRecoveredCosigner(tx, walletId!)
     await tx.walletCredential.create({ data: {
       userId, credentialId: credential.id, publicKey: Buffer.from(credential.publicKey), counter: BigInt(credential.counter),
       userHandle: challenge.userHandle!, rpId: scope.rpId, deviceType: credentialDeviceType, backedUp: credentialBackedUp,
       role: kind === "backup" ? "backup" : "platform", degraded: kind === "degraded-platform",
     } })
+    if (kind === "recover") return null
     if (kind === "backup" || kind === "replace") {
       await consumeGrant(tx, grantId!, { userId, walletId: walletId!, operation: "unlock", network, lineage: null, profileId: walletProfileId, digest: null })
       return null

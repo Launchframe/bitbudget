@@ -23,9 +23,9 @@ import {
   requirePremiumOrTrialOrReferralBankLinkPending,
 } from "@/lib/subscription"
 
-const now = new Date("2026-06-15T12:00:00.000Z")
-const future = new Date("2026-12-01T00:00:00.000Z")
-const past = new Date("2026-01-01T00:00:00.000Z")
+const now = new Date()
+const future = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
+const past = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
 
 function mockUserTier(row: {
   subscriptionTier: string

@@ -68,6 +68,7 @@ export interface PasskeyRegisterScope {
   role?: "platform" | "backup"
   degraded?: boolean
   replace?: boolean
+  recover?: boolean
   grantId?: string
   walletId?: string
   passphrase?: string
@@ -91,7 +92,7 @@ export async function walletPasskey(network: "signet" | "testnet4" | "regtest", 
   if (walletId && !hasCredential) throw new WalletClientError("credential-rejected")
   if (sign && register) throw new WalletClientError("invalid-request")
   if (sign && (!walletId || !/^[0-9a-f]{64}$/.test(sign.digest))) throw new WalletClientError("invalid-signing-scope")
-  const forceRegister = !walletId && !!register && (register.role === "backup" || register.replace === true || register.degraded === true || register.attachment === "cross-platform")
+  const forceRegister = !walletId && !!register && (register.role === "backup" || register.replace === true || register.recover === true || register.degraded === true || register.attachment === "cross-platform")
   const operation = sign && walletId && isArmScope(sign)
     ? { network, operation: "arm-passphrase" as const, walletId, digest: sign.digest }
     : sign && walletId && !isArmScope(sign)
@@ -109,6 +110,7 @@ export async function walletPasskey(network: "signet" | "testnet4" | "regtest", 
           ...(register.role ? { role: register.role } : {}),
           ...(register.degraded ? { degraded: true } : {}),
           ...(register.replace ? { replace: true } : {}),
+          ...(register.recover ? { recover: true } : {}),
           ...(register.grantId ? { grantId: register.grantId } : {}),
           ...(register.walletId ? { walletId: register.walletId } : {}),
         }
@@ -133,7 +135,7 @@ export async function walletPasskey(network: "signet" | "testnet4" | "regtest", 
         ...(register?.passphrase ? { passphrase: register.passphrase } : {}),
         ...(register?.walletId ? { walletId: register.walletId } : {}),
       }
-      const grant = (register?.role === "backup" || register?.replace
+      const grant = (register?.role === "backup" || register?.replace || register?.recover
         ? registrationGrantSchema
         : grantSchema).parse(await walletRequest("/api/wallets/credentials/registration/verify", verifyBody, signal))
       if (prf) return { credentialId: credential.id, prfOutput: prf, grantId: grant.grantId }

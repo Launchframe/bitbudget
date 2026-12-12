@@ -42,6 +42,7 @@ export const registrationOptionsSchema = z.object({
   role: z.enum(["platform", "backup"]).default("platform"),
   degraded: z.boolean().default(false),
   replace: z.boolean().default(false),
+  recover: z.boolean().default(false),
   grantId: z.string().uuid().optional(),
   walletId: z.string().uuid().optional(),
 }).strict()

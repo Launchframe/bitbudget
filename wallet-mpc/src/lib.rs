@@ -7,6 +7,7 @@ use rand_core::OsRng;
 use zeroize::Zeroizing;
 
 mod dkg_state;
+pub mod repair;
 pub mod taproot;
 pub mod unified;
 
@@ -200,6 +201,14 @@ impl PublicPackage {
         Ok(Self(public))
     }
 
+    pub fn inner(&self) -> &frost::keys::PublicKeyPackage {
+        &self.0
+    }
+
+    pub fn from_inner(public: frost::keys::PublicKeyPackage) -> Result<Self> {
+        Self::deserialize(&public.serialize()?)
+    }
+
     pub fn output_key(&self) -> Result<[u8; 32]> {
         let bytes = self.0.verifying_key().serialize()?;
         bytes[1..].try_into().map_err(|_| Error::Key)
@@ -230,6 +239,22 @@ impl WalletShare {
 
     pub fn participant(&self) -> Participant {
         self.participant
+    }
+
+    pub fn key_package(&self) -> &frost::keys::KeyPackage {
+        &self.key
+    }
+
+    pub fn into_key_package(self) -> frost::keys::KeyPackage {
+        self.key
+    }
+
+    pub fn from_parts(
+        participant: Participant,
+        key: frost::keys::KeyPackage,
+        public: PublicPackage,
+    ) -> Result<Self> {
+        Self::import_secret_share(participant, &key.serialize()?, public)
     }
 
     pub fn public_package(&self) -> &PublicPackage {

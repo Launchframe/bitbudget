@@ -9,7 +9,8 @@ const db = vi.hoisted(() => ({
   walletCredential: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
   walletChallenge: { create: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
   walletGrant: { create: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
-  walletAccount: { findFirst: vi.fn() },
+  walletAccount: { findFirst: vi.fn(), updateMany: vi.fn() },
+  walletCosigner: { findFirst: vi.fn(), updateMany: vi.fn() },
 }))
 vi.mock("@/lib/db", () => ({ prisma: { ...db, $transaction: async (action: (tx: typeof db) => unknown) => action(db) } }))
 const origin = "https://wallet.example.test"
@@ -207,5 +208,25 @@ describe("verified wallet WebAuthn ceremonies", () => {
     })
     expect(db.walletCredential.create).toHaveBeenCalledWith({ data: expect.objectContaining({ role: "platform", degraded: false }) })
     expect(db.walletGrant.create).not.toHaveBeenCalled()
+  })
+
+  it("enrolls a recovered device without minting a wallet-creation grant", async () => {
+    const walletId = "11111111-1111-4111-8111-111111111111"
+    const pendingShare = Buffer.from("pending-share")
+    const pendingPublicPackage = Buffer.from("pending-package")
+    db.walletAccount.findFirst.mockResolvedValue({ id: walletId, publicPackage: Buffer.from("current-package") })
+    db.walletAccount.updateMany.mockResolvedValue({ count: 1 })
+    db.walletCosigner.findFirst.mockResolvedValue({ pendingShare, pendingPublicPackage, repairExpiresAt: new Date(Date.now() + 60_000) })
+    db.walletCosigner.updateMany.mockResolvedValue({ count: 1 })
+    const { response, challengeId } = await registrationFixture({ recover: true, walletId })
+    const result = await registrationVerify(user, "regtest", origin, challengeId, response, { walletId })
+    expect(result).toMatchObject({ verified: true, grantId: null })
+    expect(db.walletChallenge.create).toHaveBeenCalledWith({ data: expect.objectContaining({ payloadHash: `recover:${walletId}` }) })
+    expect(db.walletGrant.create).not.toHaveBeenCalled()
+    expect(db.walletCredential.create).toHaveBeenCalledWith({ data: expect.objectContaining({ role: "platform", degraded: false }) })
+    expect(db.walletCosigner.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ walletId, pendingShare }),
+      data: expect.objectContaining({ encryptedShare: pendingShare, pendingShare: null, pendingPublicPackage: null }),
+    })
   })
 })
