@@ -2,6 +2,11 @@
  * Paycheck timing helpers (UTC). Used by funding cron and onboarding previews.
  */
 
+import {
+  monthDayAnchorFromPaydayDay,
+  PAYDAY_LAST_OF_MONTH_SENTINEL,
+  resolveMonthDayUtc,
+} from "@/lib/calendar-schedule"
 import { pad2 } from "@/lib/pad2"
 
 export interface PaydayUserFields {
@@ -17,14 +22,11 @@ export function usesPaydayCadence(user: Pick<PaydayUserFields, "payDays" | "payC
   return user.payCadence === "weekly" || user.payCadence === "biweekly" || user.payCadence === "daily"
 }
 
-export const PAYDAY_LAST_OF_MONTH = 32
+/** Sentinel in `payDays` meaning “last calendar day of the month”. */
+export const PAYDAY_LAST_OF_MONTH = PAYDAY_LAST_OF_MONTH_SENTINEL
 
 function effectiveDom(year: number, monthIndex: number, day: number): number {
-  if (day === PAYDAY_LAST_OF_MONTH) {
-    return new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate()
-  }
-  const dim = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate()
-  return Math.min(Math.max(1, day), dim)
+  return resolveMonthDayUtc(year, monthIndex, monthDayAnchorFromPaydayDay(day))
 }
 
 function daysBetweenUtc(a: Date, b: Date): number {

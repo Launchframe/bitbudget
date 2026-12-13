@@ -28,6 +28,19 @@ export type TransactionSource =
   | "deficit_cover"
   | "envelope_transfer_in"
   | "envelope_transfer_out"
+  | "btc_sale_conversion"
+  | "loan_open"
+  | "loan_roll"
+  | "loan_payoff"
+  | "loan_liquidation"
+  | "shopping_own_expense"
+  | "shopping_advance_out"
+  | "shopping_advance_recovery"
+  | "shopping_repayment_expense"
+  | "shopping_prepaid_out"
+  | "shopping_prepaid_in"
+  | "shopping_prepaid_apply"
+  | "shopping_correction"
 
 export interface Transaction {
   id: string
@@ -47,6 +60,8 @@ export interface Transaction {
   fundingBatchId?: string | null
   fundingBatchPeriodKey?: string | null
   fundingBatchKind?: string | null
+  /** Private shopping posting that created this row; unique while the transaction exists. */
+  shoppingPostingId?: string | null
   /** Server creation timestamp for ordering same-day transactions. */
   createdAt?: string
   /** Server row version for delta sync (ISO 8601). */
@@ -60,6 +75,8 @@ export interface PendingTransaction {
   source: TransactionSource
   payee: string
   amount: number
+  /** Money out, or money in. Missing values are expenses. */
+  type?: "expense" | "credit"
   date: string
   notes?: string | null
   suggestedEnvelopeId: string | null

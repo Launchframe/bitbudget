@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
+import {
+  defaultMonthDayAnchorFromDate,
+  fundingFrequencyUsesMonthDayAnchor,
+  monthDayFieldsFromAnchor,
+  parseMonthDayAnchor,
+} from "@/lib/calendar-schedule"
 import { prisma } from "@/lib/db"
 import { parseRecurringFundingConfig, RECURRING_FUNDING_KINDS } from "@/lib/recurring-funding-config"
 import {
@@ -41,7 +47,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Expected JSON object" }, { status: 400 })
   }
 
-  const { kind, frequency, distributionConfig, nextRunAt } = body as Record<string, unknown>
+  const { kind, frequency, distributionConfig, nextRunAt, monthDayKind, monthDayValue } =
+    body as Record<string, unknown>
 
   if (typeof kind !== "string" || !KINDS.has(kind)) {
     return NextResponse.json({ error: "Invalid kind" }, { status: 400 })
@@ -60,8 +67,24 @@ export async function POST(req: NextRequest) {
   if (typeof nextRunAt === "string") {
     const parsed = new Date(nextRunAt)
     if (!Number.isNaN(parsed.getTime())) runAt = parsed
-  } else {
-    runAt = nextRunFromFrequency(frequency, runAt)
+  }
+
+  let monthDayFields: { monthDayKind: string | null; monthDayValue: number | null } = {
+    monthDayKind: null,
+    monthDayValue: null,
+  }
+  let scheduleAnchor = null as ReturnType<typeof parseMonthDayAnchor>
+  if (fundingFrequencyUsesMonthDayAnchor(frequency)) {
+    const parsedAnchor = parseMonthDayAnchor({ monthDayKind, monthDayValue })
+    if ((monthDayKind !== undefined || monthDayValue !== undefined) && !parsedAnchor) {
+      return NextResponse.json({ error: "Invalid monthDayKind / monthDayValue" }, { status: 400 })
+    }
+    scheduleAnchor = parsedAnchor ?? defaultMonthDayAnchorFromDate(runAt)
+    monthDayFields = monthDayFieldsFromAnchor(scheduleAnchor)
+  }
+
+  if (typeof nextRunAt !== "string") {
+    runAt = nextRunFromFrequency(frequency, runAt, scheduleAnchor)
   }
 
   const rule = await prisma.recurringFundingRule.create({
@@ -71,6 +94,8 @@ export async function POST(req: NextRequest) {
       frequency,
       distributionConfig,
       nextRunAt: runAt,
+      monthDayKind: monthDayFields.monthDayKind,
+      monthDayValue: monthDayFields.monthDayValue,
     },
   })
 

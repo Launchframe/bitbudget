@@ -1,3 +1,11 @@
+import {
+  addCalendarMonthsUtc,
+  addUtcDays,
+  cadenceUsesMonthDayAnchor,
+  defaultMonthDayAnchorFromDate,
+  resolveMonthDayAnchor,
+  type MonthDayAnchor,
+} from "@/lib/calendar-schedule"
 import { prisma } from "@/lib/db"
 import { getBtcPriceForDate, usdToSats } from "@/lib/btc-price"
 
@@ -13,26 +21,33 @@ export class RecurringConcurrentUpdateError extends Error {
   }
 }
 
-export function advanceDate(date: Date, cadence: Cadence): Date {
-  const next = new Date(date)
+/**
+ * Advance `date` by one cadence step.
+ * Calendar-month cadences resolve the day from `anchor` (defaults to absolute UTC
+ * day of `date` when omitted — prefer the stored rule anchor in production).
+ */
+export function advanceDate(
+  date: Date,
+  cadence: Cadence,
+  anchor?: MonthDayAnchor | null,
+): Date {
+  const resolved =
+    cadenceUsesMonthDayAnchor(cadence)
+      ? (anchor ?? defaultMonthDayAnchorFromDate(date))
+      : null
+
   switch (cadence) {
     case "weekly":
-      next.setUTCDate(next.getUTCDate() + 7)
-      break
+      return addUtcDays(date, 7)
     case "biweekly":
-      next.setUTCDate(next.getUTCDate() + 14)
-      break
+      return addUtcDays(date, 14)
     case "monthly":
-      next.setUTCMonth(next.getUTCMonth() + 1)
-      break
+      return addCalendarMonthsUtc(date, 1, resolved!)
     case "quarterly":
-      next.setUTCMonth(next.getUTCMonth() + 3)
-      break
+      return addCalendarMonthsUtc(date, 3, resolved!)
     case "annual":
-      next.setUTCFullYear(next.getUTCFullYear() + 1)
-      break
+      return addCalendarMonthsUtc(date, 12, resolved!)
   }
-  return next
 }
 
 type DueRecurringRow = {
@@ -47,6 +62,8 @@ type DueRecurringRow = {
   cadence: string
   nextDueDate: Date
   endDate: Date | null
+  monthDayKind: string | null
+  monthDayValue: number | null
 }
 
 /**
@@ -100,7 +117,11 @@ async function postOneDueOccurrence(
         },
       })
 
-      const nextDue = advanceDate(dueDate, rec.cadence as Cadence)
+      const nextDue = advanceDate(
+        dueDate,
+        rec.cadence as Cadence,
+        resolveMonthDayAnchor(dueDate, rec.monthDayKind, rec.monthDayValue),
+      )
 
       if (rec.endDate && nextDue > rec.endDate) {
         const updated = await tx.recurringTransaction.updateMany({
@@ -228,7 +249,11 @@ export async function postRecurringOccurrenceEarly(
       })
       if (!rec) return { ok: false as const, reason: "not_found" as const }
 
-      const nextDue = advanceDate(rec.nextDueDate, rec.cadence as Cadence)
+      const nextDue = advanceDate(
+        rec.nextDueDate,
+        rec.cadence as Cadence,
+        resolveMonthDayAnchor(rec.nextDueDate, rec.monthDayKind, rec.monthDayValue),
+      )
 
       const transaction = await tx.transaction.create({
         data: {
