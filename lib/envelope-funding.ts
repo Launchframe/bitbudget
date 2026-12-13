@@ -26,7 +26,6 @@ import {
 } from "@/lib/envelope-funding-period"
 import {
   envelopeBalancesAllTimeBatch,
-  envelopeBalancesForMonthBatch,
   savingsEnvelopeBalanceAllTime,
 } from "@/lib/envelope-balance-server"
 import type { DistributionBehavior } from "@/lib/rebalance-math"

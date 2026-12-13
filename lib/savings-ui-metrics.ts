@@ -108,6 +108,7 @@ export function avgMonthlySpendLastNMonths(
 
   const byMonth = new Map<string, number>()
   for (const t of transactions) {
+    // isUserFacingExpense excludes sweeps, rebalance outs, and deficit covers.
     if (!isUserFacingExpense(t)) continue
     if (!discretionaryEnvelopeIds.has(t.envelopeId)) continue
     const mk = getMonthKey(t.date)
