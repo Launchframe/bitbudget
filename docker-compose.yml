@@ -18,8 +18,9 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: bitbudget_dev
+    # Bind localhost only — known local-dev credentials must not be reachable on LAN.
     ports:
-      - "${BITBUDGET_DB_PORT:-5432}:5432"
+      - "127.0.0.1:${BITBUDGET_DB_PORT:-5432}:5432"
     volumes:
       - bitbudget_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -37,7 +38,7 @@ services:
     container_name: bitbudget-app
     restart: unless-stopped
     ports:
-      - "${BITBUDGET_APP_PORT:-3000}:3000"
+      - "127.0.0.1:${BITBUDGET_APP_PORT:-3000}:3000"
     env_file:
       - .env.local
     environment:

@@ -103,7 +103,7 @@ pnpm docker:reset       # wipe DB volume
 pnpm docker:app         # optional full-stack image
 ```
 
-Docker `.env.local` URLs:
+Docker `.env.local` URLs (the Compose `db` service listens on **127.0.0.1 only**, so the known local password is not reachable from the LAN):
 
 ```bash
 DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/bitbudget_dev"
