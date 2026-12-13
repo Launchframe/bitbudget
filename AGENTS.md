@@ -13,6 +13,40 @@ BitBudget is a **privacy-first, user-sovereign budgeting app**. Every change mus
 
 If a change would cause sensitive data to be logged, stored in plaintext, or readable by the server, **stop and redesign**.
 
+## Agentic review focus
+
+Apply **every** bullet on Real Steel / adversarial PR review. Privacy and money safety first; then fintech polish. Severity: **Critical** / **Suggestion** / **Nit**. Fix what you find in the same pass unless you cannot (schema, out of scope) — say why.
+
+### Privacy and custody (blockers)
+
+- Payee, notes, and other sensitive fields stay client-encrypted. No plaintext fallbacks, logs, alerts, or Sentry.
+- Privacy keys, PIN/passphrase, nsec, ingest tokens, and invite tokens never leave the client or get logged. `POST /api/user/encryption` must not overwrite an existing wrapped key.
+- Server queries stay scoped to `session.user.id`. Cron auth uses the timing-safe helper (`cronAuthFailureResponse`).
+
+### Money correctness
+
+- Ledger funding stays on. Remaining balances are all-time (genesis floor), not month-scoped.
+- Funding legs stay out of spend and cash-flow charts. Deleting an income header deletes the whole batch.
+- Savings is not a discretionary envelope. Smart defaults never overwrite a field the user already set.
+- Amounts, dates, and idempotency keys are explicit. No silent double-credit, dropped pending invite, or UTC-day drift on user-posted dates.
+
+### Security
+
+- Fail closed on authz, invites, webhooks, and recovery. Do not shorten compare or capability secrets for convenience.
+- Out-of-band checks bind the real key. Link-carried secrets are high-entropy and verified server-side, not re-invented by the client.
+
+### Fintech polish
+
+- Copy is plain language: outcomes, not ledger/crypto jargon. Destructive or privacy-weakening steps warn and can be cancelled.
+- Mobile-first: check 390px and 320px, `min-w-0`, no page-level horizontal scroll. Stable dialog headers/footers.
+- Accessibility state matches the control (`aria-*`, Switch not native checkbox).
+- Empty, error, and loading states are specific. Numbers and codes use tabular/mono treatment and wrap on small screens.
+
+### Tests
+
+- New or changed `lib/` behavior gets Vitest in the same change.
+- UI/API contract changes extend Playwright when that contract already has a spec. Do **not** require a local e2e run on each commit — see [`PRE_COMMIT_GATE.md`](PRE_COMMIT_GATE.md) (Gates vs PR stamp).
+
 ## Savings as core mechanic
 
 BitBudget treats **pay yourself first** as a non-negotiable budgeting principle, not an optional mode:
@@ -93,7 +127,7 @@ Not every `Transaction` row belongs in every feed. Ledger funding creates **batc
 5. If delete semantics apply, extend **`shouldCascadeDeleteFundingBatch`** / server delete and the confirm dialog copy.
 6. Run dashboard + Transactions manually after changes — funding legs are the most common source of chart spikes and orphan rows.
 
-**`csv_import` source:** CSV imports create plain user-facing rows (`source: "csv_import"`, `excludeFromMainHistory: false`, no `fundingBatchId`). They count in main history, envelope lists, spend analytics, and cash flow like any manual expense/credit.
+**`csv_import` source:** CSV imports create plain user-facing rows (`source: "csv_import"`, `excludeFromMainHistory: false`, no `fundingBatchId`). They count in main history, envelope lists, spend analytics, and cash flow like any manual expense/credit. Statement files (`lib/statement-csv.ts`) accept Fold, Chase checking (`Posting Date` / `Amount` / `Type`, including ACH and check rows), and Coinbase history. Fold, Chase, and Coinbase may put the header below a short title block. Coinbase imports USD deposits, withdrawals, sends, and receives. Other well-formed Coinbase rows are counted as `ignoredTrades` and are not imported as spending or income.
 
 ### CSV import: chunking + privacy-preserving idempotency
 
@@ -170,6 +204,19 @@ BitBudget **cannot** read other apps’ notifications from the web app. Users on
 
 **Not supported:** iOS notification forwarding (no equivalent user automation to a custom webhook without a native helper app), reading **toasts**, BitBudget listening without user-installed automation.
 
+### Shared shopping lists (backend)
+
+Encrypted small-group grocery lists, receipt splits, a pairwise tab, and opt-in private budget posting. Product UI is a follow-up; hooks and APIs are in place.
+
+- **Crypto:** Group content key is created on the owner’s unlocked client and wrapped to each member’s X25519 `User.publicKey`. Shared payloads use `lib/shopping-crypto.ts` (`sg1:` AES-GCM + AAD). Group metadata is `{ name, description? }` (description optional). Reject plaintext. Never log group keys, aliases, or receipt lines.
+- **Invites:** Token lives in the URL fragment (`/shopping-invite#<token>`). Server stores only the hash. Claim is an authenticated POST; no group data until an owner approves and wraps the key. Compare fingerprints out of band.
+- **Access:** Session + active membership. Never authorize from a body `userId`. Private preferences and postings are caller-owned and never returned to other members.
+- **Money:** Tabs are derived from append-only encrypted events (`lib/shopping-ledger.ts`). Private rows use shopping `TX_SOURCE_*` constants. Advances are cash movement, not personal spend; recoveries are not income. Generic transaction POST/PUT/import cannot create or mutate shopping-managed sources.
+- **Client:** `useShoppingState` (`lib/use-shopping-state.ts`) polls while unlocked, caches ciphertext only, and queues check-offs offline. `AppContext.withPrivacyKey` unwraps keys; logout clears the shopping cache and pending invite.
+- **Migration:** `prisma/migrations/20260909120000_shopping_share/` — apply with `pnpm exec prisma migrate deploy` (not `db push`).
+- **QA:** `pnpm qa:shopping:seed` creates two `@bitbudget.test` users (code `424242`, passphrase `4242`); full two-browser checklist in [docs/testing/shopping-qa.md](docs/testing/shopping-qa.md).
+- **Roadmap:** grocery is the first sealed small-group app. Future household bills, joint envelopes, preparer export, and recovery shards: [docs/e2ee-channels-roadmap.md](docs/e2ee-channels-roadmap.md).
+
 ## Tech Stack
 
 - **Framework:** Next.js (App Router), React, TypeScript
@@ -206,13 +253,9 @@ Skipping unit tests for non-trivial changes should be the exception and called o
 
 ## Cursor Cloud specific instructions
 
-Cloud agents use the saved environment **update script for dependency install only** — do **not** put `prisma migrate deploy` in the update script. Migrations need a live DB and block every agent boot when the database is unreachable.
+Cloud agents use the saved environment **install script for dependency install only** — do **not** put `prisma migrate deploy` in `install`. Migrations need a live DB and block every environment build when Postgres is not running (Prisma `P1001` on `localhost:5432`).
 
-**Update script (dashboard / `environment.json` `install`):**
-
-```bash
-pnpm install
-```
+**Canonical config in git:** [`.cursor/environment.json`](.cursor/environment.json) — `install` runs [`.cursor/scripts/cloud-install.sh`](.cursor/scripts/cloud-install.sh) (`pnpm install` + `apt` Postgres packages, **no migrate**); `start` runs [`.cursor/scripts/cloud-start-postgres.sh`](.cursor/scripts/cloud-start-postgres.sh) (start cluster, ensure `bitbudget_dev` / `bitbudget_e2e` exist). Point the Cursor environment’s **environment.json location** at this repo file, or mirror the same `install` / `start` in the dashboard so recurring builds do not diverge.
 
 `postinstall` runs `prisma generate`; that does not require a database connection.
 
@@ -480,6 +523,74 @@ When adding **any** Bitcoin, sats, or opportunity-cost content, wrap it with `st
 
 Onboarding no longer has a separate opportunity-cost step; the flag is saved from `sessionStorage` `onboardingSource` (`btc` from `/landing`, otherwise vanilla). Premium users toggle in Settings.
 
+## Financial Runway (bitcoin feature)
+
+**Runway** answers "how long would my money last if I stepped back from work, and what does it take to get there?" It blends the user's cash, their bitcoin, and a short questionnaire into a plan with a **cash gap** and a **bitcoin gap**. It is a **bitcoin experience**: all Runway UI is gated behind `state.opportunityCostEnabled`. The ledger (pay-yourself-first, Savings envelope) and `savingsExperience` are **independent** — Runway never turns either on or off, and a dismissed savings experience does not hide Runway.
+
+### Mix and questionnaire defaults
+
+The persisted plan lives in `RunwayPlan` and is served by `GET`/`PUT /api/runway/plan`. Server defaults are the **middle path** (`RUNWAY_PLAN_DEFAULTS` in `lib/runway-plan.ts`): `dipResponse: "cut"`, `btcSharePreference: "half"`, `borrowStance: "deep_drop"`, `inflationRateYear: 0.05`, `stressPercent: 0.5`, `horizonMonths: 24`, `growthRateYear: null`. These must match the Prisma column defaults.
+
+The setup wizard (`components/runway-setup-dialog.tsx`) **pre-selects** middle-path answers so a user can finish fast, but any answer the user actually picks is a **user-specific choice**, not a default — do not treat a selected/highlighted answer in the UI as "the default", and do not overwrite a saved answer with a default on re-open. `PUT` replaces the whole row, so echo unspecified fields back (`buildPlanPutBody` in `lib/runway-ui.ts`) rather than resetting them.
+
+### Known totals and overrides
+
+Runway resolves holdings from the budget: **envelope cash** = Savings remaining + discretionary remaining (all-time, genesis-floored), and **wallet sats** from the client watch list (`runwayWalletSats` in `lib/wallet-confirmed-sats.ts`, stored in `localStorage` under `bitbudget-wallet-watch:<userId>` and cleared on logout). An exchange watch is reduced only by bitcoin still on the way (sale status `sent`) so those sats live in the placeholder. After the sale is cash on the way, the exchange balance is left as-is. Typed bitcoin overrides still subtract the full open sale inside the need math. A typed **override replaces one side only**: `cashOverrideUsd` replaces the cash total, `bitcoinOverrideSats` replaces the bitcoin total; the other side still comes from the budget. See `knownCashUsd` / `knownBitcoinSats` in `lib/runway-ui.ts` and the holdings resolution in `computeRunwayNeed`. Descriptors (address or xpub) stay in the browser. No server route accepts them. Address watch (`components/runway-address-watch.tsx`) looks up confirmed sats from mempool.space in the browser and warns that a single address misses change and that the explorer sees the address with the user's IP. The lookup sends no cookies and no Referer, and it is not written to the HTTP cache. Sentry scrubbing strips bitcoin addresses from breadcrumbs, transactions, and spans. A row with no successful lookup says it has not been checked yet, so a failed add does not look like a zero balance. Seeds and private keys (including testnet extended keys) are rejected. Chain rows are not spending and not income until the user marks a spend (`chainActivityCountsAsSpending`).
+
+Plaid depository balances (`depositoryCashUsd`) are a bank snapshot on the connection card. They do **not** replace envelope remaining. Plaid inflows are stored as **credits** (`plaidAmountToLedger`: positive Plaid amount = money out). Credit-card rows show what is owed and stay out of that cash sum.
+
+### Cash floor vs required bitcoin — keep them separate
+
+The **cash floor** (months of spending kept in cash before leaning on bitcoin) and the **required bitcoin** (sats needed to fund the draw over the horizon) are reported as **two independent gaps** everywhere (`cashGapUsd` and `bitcoinGapUsd`). A bold bitcoin target must never mask a short cash floor, and vice-versa. `gapSummaryLine` phrases them as distinct shortfalls; the gap math (`lib/runway-gap.ts`) fills the cash floor **first**, then buys bitcoin, and keeps the bitcoin side Infinity-safe (a 100% stress drop yields an Infinity bitcoin requirement, never NaN).
+
+### Loans are balloon loans
+
+Tracked bitcoin-backed loans (`BtcLoan`, `GET`/`POST`/`DELETE /api/runway/loans`) are **balloon loans**: the user pays the bill at **maturity** (`maturityOn`), not as a monthly draw. `payoffStyle` is `accrued` (interest-to-date) or `full_bill` (fixed maturity bill). Collateral sats a lender holds (`collateralSats` → `lenderHeldSats`) are still the user's **bitcoin exposure** for the mix; the amount due (`amountDueUsd`) is a **liability** that reduces the stack. Do not model loan repayment as a recurring monthly expense in the draw.
+
+### Journal is ciphertext
+
+Monthly checkup reflections (`RunwayJournal`) store an **encrypted body only**. The client encrypts the note like a transaction note before sending; the server stores and returns the opaque string and never decrypts or inspects it (`lib/runway-journal.ts` validates `encryptedBody` as an opaque bounded string). Never write decrypted journal text to drafts, logs, alerts, or PRs.
+
+### Posting semantics (stack moves — not income or spending)
+
+A Runway **stack move** rearranges the user's stack (cash + bitcoin + loan liability) without being income the user earned or money they spent. The contract:
+
+- **Selling bitcoin is a conversion into cash** (`TX_SOURCE_BTC_SALE_CONVERSION`). It is **excluded from income and from the savings goal** — it changes the form the stack is held in, it does not grow net worth.
+- **Loan open / roll / payoff / liquidation** (`TX_SOURCE_LOAN_OPEN` / `_ROLL` / `_PAYOFF` / `_LIQUIDATION`) move the stack together (cash ↔ liability ↔ collateral). None of these legs are income or spending.
+
+`lib/runway-posting.ts` is the single source of truth for these source sets and predicates (`isBtcSaleConversion`, `isLoanStackMove`, `isRunwayStackMove`, `classifyRunwayPosting`, and the `countsAs…` contract predicates). Enforcement relies on two mechanisms:
+
+- **Allowlists stay narrow.** Income (`MONTHLY_INCOME_SOURCES`), savings inflow (`SAVINGS_INFLOW_SOURCES`), and cash-inflow (`CASH_INFLOW_SOURCES`) are allowlists — runway stack-move sources are deliberately **not** in them, so conversions/loan moves never count as income or savings-goal credits. A Vitest asserts they remain absent.
+- **Spending is denylisted.** `isUserFacingExpense` (`lib/transaction-visibility.ts`) excludes runway stack moves alongside funding legs and internal transfers, so a loan payoff/liquidation or sale proceeds leg can never leak into Monthly Spend, spend charts, or OC totals. This does **not** change existing funding-leg visibility.
+
+If you add a new runway source, add it to the appropriate set in `lib/runway-posting.ts` (and the `TransactionSource` union / `TX_SOURCE_*` constants) — do **not** add it to any income/savings/cash-inflow allowlist.
+
+### Default stress from drawdowns
+
+A **new** plan's `stressPercent` (the crash-test drop used by `computeRunwayNeed`) can be seeded from how far bitcoin has actually fallen, instead of always starting at the middle `0.5`. `lib/runway-stress.ts` (`suggestStressFromPrices` / `suggestedStressPercent`) walks the trailing **`STRESS_WINDOW_YEARS` (4y, ~one halving cycle)** of a daily price series, takes the **max peak-to-trough drawdown**, and **clamps it to `[STRESS_MIN, STRESS_MAX]` = `[0.30, 0.70]`**. With too little history (fewer than `STRESS_MIN_POINTS` in-window points or under `STRESS_MIN_SPAN_DAYS` of span) it returns `STRESS_DEFAULT` (`0.5`) and `sufficient: false`.
+
+`useRunway` derives `suggestedStressPercent` from `useBtcPrices().priceHistory` and passes it to `RunwaySetupDialog`, which seeds it **only for a brand-new plan** (`!isRunwayConfigured(plan)`). An already-configured plan keeps its saved, possibly user-edited, stress — **never overwrite user-edited stress**. The questionnaire's dip-response bands remain labels; this does not change the risk-profile math.
+
+### Key libraries (pure math + glue)
+
+| Module | Responsibility |
+|--------|----------------|
+| `lib/runway-plan.ts` | Plan types, middle-path defaults, body validation (no throw, plain-language errors) |
+| `lib/runway-posting.ts` | Posting semantics: stack-move classification + income/savings/spend contract predicates |
+| `lib/runway-stress.ts` | Suggest a default stress percent from historical BTC drawdowns (banded, degrades to middle) |
+| `lib/runway-risk.ts` | Questionnaire → risk profile (target bitcoin share, cash-floor months, borrow cap) |
+| `lib/runway-need.ts` | Core need math: monthly draw, resolved holdings, required cash + required bitcoin, months-left at spot/stress/growth |
+| `lib/runway-gap.ts` | Quit-day projection: where cash/bitcoin land, separate cash and bitcoin gaps, scenario closures |
+| `lib/runway-expense-impact.ts` | Expense-impact previews: savings-goal out-of-reach / behind-pace and months-left delta (pure, degrades silently) |
+| `lib/runway-checkup.ts` | Monthly checkup readiness and summary |
+| `lib/runway-journal.ts` | Encrypted journal validators (ciphertext only) |
+| `lib/loan-health.ts` | Loan evaluation: amount due today, liquidation room, rollover coverage |
+| `lib/btc-loan.ts` | Loan row ↔ loan-health input mapping |
+| `lib/runway-ui.ts` | UI glue: plan→computation, summary strings, PUT body builder (pure, unit-tested) |
+| `lib/use-runway.ts` | Client hook: loads plan + loans, resolves holdings, exposes `compute(scenarioMode)` |
+
+All of the `lib/runway-*` math is pure (no React/Prisma/network) and shared by server and client; add or extend Vitest in `lib/__tests__/runway-*.test.ts` whenever you change behavior.
+
 ## Encryption Rules
 
 These are **non-negotiable**:
@@ -653,7 +764,7 @@ Use `gh api graphql` (`addPullRequestReviewThreadReply`) for replies. Do not cal
 
 ### Environment setup
 
-- **PostgreSQL** is required but not Docker-based. Install via `apt-get install postgresql postgresql-client` and start with `sudo pg_ctlcluster 16 main start` (no systemd in Cloud VMs).
+- **PostgreSQL** is required but not Docker-based. The committed [`start` script](.cursor/scripts/cloud-start-postgres.sh) starts the cluster on agent boot; packages are installed during the environment **build** via [`cloud-install.sh`](.cursor/scripts/cloud-install.sh). Manual fallback: `apt-get install postgresql postgresql-client` and `sudo pg_ctlcluster 16 main start` (no systemd in Cloud VMs).
 - **Prisma CLI** reads `.env` (not `.env.local`). Create a symlink once so CLI commands pick up `.env.local`: `ln -sf .env.local .env` (skip if `.env` already exists and points at the right file).
 - **`.env.local`** must contain at minimum: `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `AUTH_SECRET`. For E2E testing, also add `E2E_TEST="true"` and `E2E_EMAIL_CODE="424242"`.
 - After `pnpm install`, run `prisma migrate deploy` (not `prisma migrate dev`, which prompts interactively) to apply pending migrations non-interactively.
