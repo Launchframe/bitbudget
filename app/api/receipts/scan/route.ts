@@ -20,19 +20,14 @@ import {
   parseItemizedModelOutput,
 } from "@/lib/shopping-receipt"
 import { isFoldStatementText, parseFoldPdfText } from "@/lib/fold-pdf-parser"
+import { pdfExtractionErrorMessage, receiptScanHttpStatus } from "@/lib/receipt-scan-errors"
+import { unsupportedStatementPdfMessage } from "@/lib/statement-pdf-hints"
 
 /** Native canvas + pdf-parse; must not run on Edge. */
 export const runtime = "nodejs"
 
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY
 
-function httpStatusFromError(err: unknown): number | undefined {
-  if (err !== null && typeof err === "object" && "status" in err) {
-    const s = (err as { status: unknown }).status
-    if (typeof s === "number" && s >= 100 && s < 600) return s
-  }
-  return undefined
-}
 
 interface ExtractionResult {
   payee: string
@@ -194,7 +189,10 @@ export async function POST(req: NextRequest) {
       } catch (extractErr) {
         // E2E fixtures may be minimal/invalid PDFs; fall through to deterministic mock receipt.
         if (process.env.E2E_TEST !== "true") {
-          throw extractErr
+          return NextResponse.json(
+            { error: pdfExtractionErrorMessage(extractErr) },
+            { status: 422 },
+          )
         }
       }
       if (!text && process.env.E2E_TEST !== "true") {
@@ -215,6 +213,11 @@ export async function POST(req: NextRequest) {
           meta: stmtResult.meta,
           format: "fold_pdf",
         })
+      }
+
+      const statementHint = text ? unsupportedStatementPdfMessage(text) : null
+      if (statementHint) {
+        return NextResponse.json({ error: statementHint }, { status: 422 })
       }
 
       // Not a statement — fall through to receipt processing (requires premium + OpenAI)
@@ -295,13 +298,12 @@ export async function POST(req: NextRequest) {
     )
   } catch (err) {
     console.error("receipt scan error:", err)
-    const errorMessage = "Failed to scan receipt. Please try another image or PDF."
-    let status = httpStatusFromError(err) ?? 500
-    if (status === 500 && err instanceof Error) {
-      const msg = err.message.toLowerCase()
-      if (msg.includes("network") || msg.includes("timeout") || msg.includes("openai") || msg.includes("fetch")) {
-        status = 502
-      }
+    const status = receiptScanHttpStatus(err)
+    let errorMessage = "Failed to scan receipt. Please try another image or PDF."
+    if (status === 422 && err instanceof Error) {
+      errorMessage = /could not parse/i.test(err.message)
+        ? "Could not read purchase details from this file. For bank statements, upload a CSV export or a Fold statement PDF."
+        : err.message.replace(/\.$/, "")
     }
     return NextResponse.json({ error: errorMessage }, { status })
   }

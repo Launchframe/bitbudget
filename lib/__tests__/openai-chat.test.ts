@@ -33,4 +33,19 @@ describe("openai-chat", () => {
       temperature: 0,
     })
   })
+
+  it("uses legacy max_tokens for gpt-4o-mini rollback override", () => {
+    const body = buildOpenAiChatCompletionBody({
+      modelId: "gpt-4o-mini",
+      messages: [{ role: "user", content: "hi" }],
+      maxCompletionTokens: 99,
+    })
+    expect(body).toEqual({
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "hi" }],
+      max_tokens: 99,
+      temperature: 0,
+    })
+    expect(body).not.toHaveProperty("reasoning_effort")
+  })
 })

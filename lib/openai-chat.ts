@@ -22,6 +22,11 @@ export type OpenAiChatCompletionParams = {
   modelId?: string
 }
 
+/** GPT-4.x Chat Completions (pre–GPT-6) use `max_tokens` and do not accept `reasoning_effort`. */
+export function isLegacyOpenAiChatModel(modelId: string): boolean {
+  return /^gpt-4/i.test(modelId) || /^gpt-3\.5/i.test(modelId)
+}
+
 /**
  * Request body for `POST /v1/chat/completions` against GPT-6 Luna (GPT-4.x migration).
  * Uses `reasoning_effort: "none"` for fast drop-in parity and `max_completion_tokens`
@@ -30,12 +35,24 @@ export type OpenAiChatCompletionParams = {
 export function buildOpenAiChatCompletionBody(
   params: OpenAiChatCompletionParams,
 ): Record<string, unknown> {
+  const model = params.modelId ?? resolveOpenAiChatModelId()
+  const temperature = params.temperature ?? 0
+
+  if (isLegacyOpenAiChatModel(model)) {
+    return {
+      model,
+      messages: params.messages,
+      max_tokens: params.maxCompletionTokens,
+      temperature,
+    }
+  }
+
   return {
-    model: params.modelId ?? resolveOpenAiChatModelId(),
+    model,
     messages: params.messages,
     reasoning_effort: "none",
     max_completion_tokens: params.maxCompletionTokens,
-    temperature: params.temperature ?? 0,
+    temperature,
   }
 }
 
