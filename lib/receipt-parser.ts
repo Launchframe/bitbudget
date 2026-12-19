@@ -1,7 +1,8 @@
+import { fetchOpenAiChatCompletion } from "@/lib/openai-chat"
 import {
   RECEIPT_EXTRACTION_PROMPT,
-  RECEIPT_EXTRACTION_MODEL_ID,
   normalizeScanExtraction,
+  receiptExtractionModelId,
 } from "@/lib/receipt-scan-validate"
 import {
   ITEMIZED_PDF_TEXT_CHARS,
@@ -16,7 +17,7 @@ export interface ParsedReceipt {
   amount: string
   date: string
   extractionConfidence: number
-  /** Raw model ID used for extraction, e.g. "gpt-4o-mini". */
+  /** Raw model ID used for extraction, e.g. "gpt-6-luna". */
   model: string
   /** Wall-clock time for the AI extraction call in milliseconds. */
   processingMs: number
@@ -26,23 +27,15 @@ export async function parseReceiptText(text: string): Promise<ParsedReceipt> {
   if (!OPENAI_API_KEY) throw new Error("OPENAI_API_KEY not configured")
 
   const start = Date.now()
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${OPENAI_API_KEY}`,
-    },
-    body: JSON.stringify({
-      model: RECEIPT_EXTRACTION_MODEL_ID,
-      messages: [
-        {
-          role: "user",
-          content: `${RECEIPT_EXTRACTION_PROMPT}\n\nReceipt text:\n${text.slice(0, 4000)}`,
-        },
-      ],
-      max_tokens: 200,
-      temperature: 0,
-    }),
+  const modelId = receiptExtractionModelId()
+  const res = await fetchOpenAiChatCompletion(OPENAI_API_KEY, {
+    messages: [
+      {
+        role: "user",
+        content: `${RECEIPT_EXTRACTION_PROMPT}\n\nReceipt text:\n${text.slice(0, 4000)}`,
+      },
+    ],
+    maxCompletionTokens: 200,
   })
   const processingMs = Date.now() - start
 
@@ -65,30 +58,21 @@ export async function parseReceiptText(text: string): Promise<ParsedReceipt> {
   const jsonMatch = responseText.match(/\{[\s\S]*\}/)
   if (!jsonMatch) throw new Error("Could not parse response.")
   const raw = JSON.parse(jsonMatch[0]) as Record<string, unknown>
-  return { ...normalizeScanExtraction(raw), model: RECEIPT_EXTRACTION_MODEL_ID, processingMs }
+  return { ...normalizeScanExtraction(raw), model: modelId, processingMs }
 }
 
 export async function parseItemizedReceiptText(text: string): Promise<unknown> {
   if (!OPENAI_API_KEY) throw new Error("OPENAI_API_KEY not configured")
 
   const start = Date.now()
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${OPENAI_API_KEY}`,
-    },
-    body: JSON.stringify({
-      model: RECEIPT_EXTRACTION_MODEL_ID,
-      messages: [
-        {
-          role: "user",
-          content: `${ITEMIZED_RECEIPT_EXTRACTION_PROMPT}\n\nReceipt text:\n${text.slice(0, ITEMIZED_PDF_TEXT_CHARS)}`,
-        },
-      ],
-      max_tokens: ITEMIZED_RECEIPT_MAX_TOKENS,
-      temperature: 0,
-    }),
+  const res = await fetchOpenAiChatCompletion(OPENAI_API_KEY, {
+    messages: [
+      {
+        role: "user",
+        content: `${ITEMIZED_RECEIPT_EXTRACTION_PROMPT}\n\nReceipt text:\n${text.slice(0, ITEMIZED_PDF_TEXT_CHARS)}`,
+      },
+    ],
+    maxCompletionTokens: ITEMIZED_RECEIPT_MAX_TOKENS,
   })
   void start
   if (!res.ok) {

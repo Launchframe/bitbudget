@@ -1,5 +1,6 @@
 import { createHash } from "crypto"
 import { prisma } from "@/lib/db"
+import { fetchOpenAiChatCompletion } from "@/lib/openai-chat"
 
 interface MatchResult {
   envelopeId: string
@@ -83,7 +84,7 @@ export function matchByCategory(
 }
 
 /**
- * Pass 3: Ask GPT-4o-mini which envelope best fits the payee.
+ * Pass 3: Ask GPT-6 Luna which envelope best fits the payee.
  * Capped at 0.6 confidence since LLM matching is inherently fuzzy.
  */
 export async function matchByLLM(
@@ -103,28 +104,19 @@ export async function matchByLLM(
   const envelopeNames = envelopes.map((e) => e.name)
 
   try {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: "gpt-4o-mini",
-        messages: [
-          {
-            role: "system",
-            content:
-              "You categorize purchases into budget envelopes. Respond ONLY with valid JSON.",
-          },
-          {
-            role: "user",
-            content: `Which budget envelope best fits a purchase from "${payee}"?\n\nAvailable envelopes: ${envelopeNames.join(", ")}\n\nRespond with: {"envelope":"<exact envelope name>","confidence":<0.0-1.0>}\nIf no envelope fits well, use {"envelope":"","confidence":0}`,
-          },
-        ],
-        max_tokens: 100,
-        temperature: 0,
-      }),
+    const res = await fetchOpenAiChatCompletion(apiKey, {
+      messages: [
+        {
+          role: "system",
+          content:
+            "You categorize purchases into budget envelopes. Respond ONLY with valid JSON.",
+        },
+        {
+          role: "user",
+          content: `Which budget envelope best fits a purchase from "${payee}"?\n\nAvailable envelopes: ${envelopeNames.join(", ")}\n\nRespond with: {"envelope":"<exact envelope name>","confidence":<0.0-1.0>}\nIf no envelope fits well, use {"envelope":"","confidence":0}`,
+        },
+      ],
+      maxCompletionTokens: 100,
     })
 
     if (!res.ok) return null

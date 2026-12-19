@@ -190,6 +190,7 @@ describe("isLowConfidenceReceiptScan", () => {
 
 describe("formatModelDisplayName", () => {
   it("maps known model IDs to friendly display names", () => {
+    expect(formatModelDisplayName("gpt-6-luna")).toBe("GPT-6 Luna")
     expect(formatModelDisplayName("gpt-4o-mini")).toBe("GPT-4o mini")
     expect(formatModelDisplayName("gpt-4o")).toBe("GPT-4o")
     expect(formatModelDisplayName("gpt-4-turbo")).toBe("GPT-4 Turbo")
