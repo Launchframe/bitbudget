@@ -13,7 +13,7 @@ describe("e2e mock scan response", () => {
       suggestedEnvelopeName: null,
       confidence: 0,
       envelopeMatchConfidence: null,
-      model: "GPT-4o mini",
+      model: "GPT-6 Luna",
       processingMs: 1240,
       inputType: "photo",
       fileSizeBytes: 24601,

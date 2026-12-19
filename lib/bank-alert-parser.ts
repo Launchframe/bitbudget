@@ -1,3 +1,5 @@
+import { fetchOpenAiChatCompletion } from "@/lib/openai-chat"
+
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY
 
 const EXTRACTION_PROMPT = `You extract debit/credit card transaction details from a bank push notification or SMS alert.
@@ -32,21 +34,12 @@ export async function parseBankAlertText(alertText: string): Promise<ParsedBankA
   if (!trimmed) return null
 
   try {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${OPENAI_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: "gpt-4o-mini",
-        messages: [
-          { role: "system", content: EXTRACTION_PROMPT },
-          { role: "user", content: `Bank alert:\n${trimmed}` },
-        ],
-        max_tokens: 120,
-        temperature: 0,
-      }),
+    const res = await fetchOpenAiChatCompletion(OPENAI_API_KEY, {
+      messages: [
+        { role: "system", content: EXTRACTION_PROMPT },
+        { role: "user", content: `Bank alert:\n${trimmed}` },
+      ],
+      maxCompletionTokens: 120,
     })
 
     const data = (await res.json().catch(() => ({}))) as

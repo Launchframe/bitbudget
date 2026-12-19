@@ -4,12 +4,14 @@ import { prisma } from "@/lib/db"
 import { premiumForbiddenResponse, requirePremiumOrTrial } from "@/lib/subscription"
 import { matchEnvelope } from "@/lib/envelope-matcher"
 import { parseReceiptText, parseItemizedReceiptText } from "@/lib/receipt-parser"
+import { fetchOpenAiChatCompletion } from "@/lib/openai-chat"
 import {
   RECEIPT_EXTRACTION_PROMPT,
   RECEIPT_EXTRACTION_MODEL_ID,
   RECEIPT_SCAN_MAX_BYTES,
   formatModelDisplayName,
   normalizeScanExtraction,
+  receiptExtractionModelId,
   resolveReceiptFileKind,
 } from "@/lib/receipt-scan-validate"
 import {
@@ -48,26 +50,18 @@ async function extractFromImage(
   apiKey: string,
 ): Promise<ExtractionResult> {
   const start = Date.now()
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: RECEIPT_EXTRACTION_MODEL_ID,
-      messages: [
-        {
-          role: "user",
-          content: [
-            { type: "text", text: RECEIPT_EXTRACTION_PROMPT },
-            { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64}` } },
-          ],
-        },
-      ],
-      max_tokens: 200,
-      temperature: 0,
-    }),
+  const modelId = receiptExtractionModelId()
+  const res = await fetchOpenAiChatCompletion(apiKey, {
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: RECEIPT_EXTRACTION_PROMPT },
+          { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64}` } },
+        ],
+      },
+    ],
+    maxCompletionTokens: 200,
   })
   const processingMs = Date.now() - start
 
@@ -92,7 +86,7 @@ async function extractFromImage(
   }
   return {
     ...normalizeScanExtraction(parsed as Record<string, unknown>),
-    model: RECEIPT_EXTRACTION_MODEL_ID,
+    model: modelId,
     processingMs,
   }
 }
@@ -102,26 +96,17 @@ async function extractItemizedFromImage(
   mimeType: string,
   apiKey: string,
 ): Promise<unknown> {
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: RECEIPT_EXTRACTION_MODEL_ID,
-      messages: [
-        {
-          role: "user",
-          content: [
-            { type: "text", text: ITEMIZED_RECEIPT_EXTRACTION_PROMPT },
-            { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64}` } },
-          ],
-        },
-      ],
-      max_tokens: ITEMIZED_RECEIPT_MAX_TOKENS,
-      temperature: 0,
-    }),
+  const res = await fetchOpenAiChatCompletion(apiKey, {
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: ITEMIZED_RECEIPT_EXTRACTION_PROMPT },
+          { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64}` } },
+        ],
+      },
+    ],
+    maxCompletionTokens: ITEMIZED_RECEIPT_MAX_TOKENS,
   })
   if (!res.ok) {
     throw new Error("Could not read this receipt")
@@ -259,7 +244,7 @@ export async function POST(req: NextRequest) {
         return noStoreJson({
           type: "itemized_receipt",
           ...parseItemizedModelOutput(raw),
-          model: formatModelDisplayName(RECEIPT_EXTRACTION_MODEL_ID),
+          model: formatModelDisplayName(receiptExtractionModelId()),
         })
       }
       const result = await parseReceiptText(text)
@@ -301,7 +286,7 @@ export async function POST(req: NextRequest) {
       return noStoreJson({
         type: "itemized_receipt",
         ...parseItemizedModelOutput(raw),
-        model: formatModelDisplayName(RECEIPT_EXTRACTION_MODEL_ID),
+        model: formatModelDisplayName(receiptExtractionModelId()),
       })
     }
     const result = await extractFromImage(base64, kind, OPENAI_API_KEY)
@@ -394,6 +379,6 @@ function itemizedE2eMock() {
         { description: "Groceries", quantity: 1, unit: "each", amount: "38.00", confidence: 0.9 },
       ],
     }),
-    model: formatModelDisplayName(RECEIPT_EXTRACTION_MODEL_ID),
+    model: formatModelDisplayName(receiptExtractionModelId()),
   }
 }

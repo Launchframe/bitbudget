@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { premiumForbiddenResponse, requirePremiumOrTrial } from "@/lib/subscription"
 import { todayTransactionCalendarDay } from "@/lib/transaction-dates"
+import { fetchOpenAiChatCompletion } from "@/lib/openai-chat"
 import { coerceVoiceAmount, resolveVoiceTransactionDate } from "@/lib/voice-relative-dates"
 
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY
@@ -44,23 +45,16 @@ export async function POST(req: NextRequest) {
   const envelopeNames = envelopes.map((e) => e.name)
 
   try {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${OPENAI_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: "gpt-4o-mini",
-        messages: [
-          {
-            role: "system",
-            content:
-              "Extract transaction details from natural language. Respond ONLY with valid JSON.",
-          },
-          {
-            role: "user",
-            content: `Extract transaction details from: "${transcript}"
+    const res = await fetchOpenAiChatCompletion(OPENAI_API_KEY, {
+      messages: [
+        {
+          role: "system",
+          content:
+            "Extract transaction details from natural language. Respond ONLY with valid JSON.",
+        },
+        {
+          role: "user",
+          content: `Extract transaction details from: "${transcript}"
 
 Today's date (local calendar): ${clientToday}
 Available envelopes: ${envelopeNames.join(", ") || "(none)"}
@@ -74,11 +68,9 @@ Rules:
 - If no date is mentioned, use null.
 - If no envelope matches, use null.
 - Amount should be a number (no currency symbols).`,
-          },
-        ],
-        max_tokens: 200,
-        temperature: 0,
-      }),
+        },
+      ],
+      maxCompletionTokens: 200,
     })
 
     if (!res.ok) {
