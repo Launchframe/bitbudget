@@ -13,6 +13,23 @@ test.describe("Landing and auth smoke", () => {
     await expect(page.getByRole("button", { name: "Email" })).toBeVisible()
   })
 
+  test("landing Get Started reaches auth", async ({ page, baseURL }) => {
+    const origin = baseURL?.replace(/\/$/, "") ?? "http://127.0.0.1:3100"
+    await page.goto(`${origin}/landing`)
+    await expect(page.getByText("Encrypted payees & notes")).toBeVisible()
+    await page.locator("header").getByRole("button", { name: "Get Started" }).click()
+    await expect(page).toHaveURL(/\/auth/)
+    await expect(page.getByRole("button", { name: "Email" })).toBeVisible()
+  })
+
+  test("anonymous home visit lands on the Bitcoin-first pitch", async ({ page, baseURL }) => {
+    const origin = baseURL?.replace(/\/$/, "") ?? "http://127.0.0.1:3100"
+    await page.goto(`${origin}/`)
+    await expect(page).toHaveURL(/\/landing/)
+    await expect(page.getByRole("heading", { name: /Could Have Been Bitcoin/i })).toBeVisible()
+  })
+
+
   test("fresh email sign-in redirects to onboarding", async ({ page, baseURL, request }, testInfo) => {
     const origin = baseURL?.replace(/\/$/, "") ?? "http://127.0.0.1:3100"
     const suffix = testInfo.testId.replace(/[^a-z0-9-]/gi, "-").slice(0, 40)

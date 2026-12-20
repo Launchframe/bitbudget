@@ -33,12 +33,22 @@ function stubLookup() {
   pending.length = 0
   vi.stubGlobal(
     "fetch",
-    vi.fn(
-      () =>
-        new Promise<Response>((resolve) => {
-          pending.push(resolve)
-        }),
-    ),
+    vi.fn((input: RequestInfo | URL) => {
+      const url = String(input)
+      // Address activity is a separate Esplora call. Resolve it immediately so
+      // finishLookup still targets the confirmed-sats request.
+      if (url.includes("/txs")) {
+        return Promise.resolve(
+          new Response("[]", {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        )
+      }
+      return new Promise<Response>((resolve) => {
+        pending.push(resolve)
+      })
+    }),
   )
 }
 

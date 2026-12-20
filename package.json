@@ -2,6 +2,7 @@
   "name": "bitbudget",
   "version": "0.2.0",
   "private": true,
+  "license": "MIT",
   "packageManager": "pnpm@9.15.9",
   "scripts": {
     "build": "prisma generate && prisma migrate deploy && next build",
