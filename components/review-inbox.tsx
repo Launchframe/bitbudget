@@ -21,6 +21,7 @@ import {
   FileUp,
   FileText,
   ArrowRight,
+  ShoppingBag,
 } from "lucide-react"
 import { useApp } from "@/lib/app-context"
 import type { TransactionSource } from "@/lib/data"
@@ -65,6 +66,19 @@ const sourceIcons: Record<TransactionSource, React.ElementType> = {
   deficit_cover: ArrowDownToLine,
   envelope_transfer_in: ArrowDownToLine,
   envelope_transfer_out: ArrowUpFromLine,
+  btc_sale_conversion: ArrowDownToLine,
+  loan_open: Building2,
+  loan_roll: ArrowRight,
+  loan_payoff: ArrowUpFromLine,
+  loan_liquidation: ArrowUpFromLine,
+  shopping_own_expense: ShoppingBag,
+  shopping_advance_out: ShoppingBag,
+  shopping_advance_recovery: ShoppingBag,
+  shopping_repayment_expense: ShoppingBag,
+  shopping_prepaid_out: ShoppingBag,
+  shopping_prepaid_in: ShoppingBag,
+  shopping_prepaid_apply: ShoppingBag,
+  shopping_correction: ShoppingBag,
 }
 
 const sourceLabels: Record<TransactionSource, string> = {
@@ -88,6 +102,19 @@ const sourceLabels: Record<TransactionSource, string> = {
   deficit_cover: "Cover from Savings",
   envelope_transfer_in: "Transfer in",
   envelope_transfer_out: "Transfer out",
+  btc_sale_conversion: "Bitcoin sale",
+  loan_open: "Loan opened",
+  loan_roll: "Loan rolled over",
+  loan_payoff: "Loan paid off",
+  loan_liquidation: "Loan liquidated",
+  shopping_own_expense: "Shared shopping",
+  shopping_advance_out: "Shared shopping",
+  shopping_advance_recovery: "Shared shopping",
+  shopping_repayment_expense: "Shared shopping",
+  shopping_prepaid_out: "Shared shopping",
+  shopping_prepaid_in: "Shared shopping",
+  shopping_prepaid_apply: "Shared shopping",
+  shopping_correction: "Shared shopping",
 }
 
 export function ReviewInbox() {
@@ -289,8 +316,17 @@ export function ReviewInbox() {
                     </p>
                   </div>
                 </div>
-                <p className="text-foreground font-semibold text-lg">
-                  ${pt.amount.toFixed(2)}
+                <p
+                  className={`font-semibold text-lg tabular-nums ${
+                    pt.type === "credit" ? "text-[#22C55E]" : "text-foreground"
+                  }`}
+                >
+                  {pt.type === "credit" ? "+" : ""}${pt.amount.toFixed(2)}
+                  {pt.type === "credit" ? (
+                    <span className="ml-1 text-[11px] font-medium text-[#22C55E]/80">
+                      Money in
+                    </span>
+                  ) : null}
                 </p>
               </div>
 

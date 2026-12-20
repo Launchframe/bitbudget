@@ -25,8 +25,7 @@ import {
   paydayDomListInUtcMonth,
 } from "@/lib/envelope-funding-period"
 import {
-  envelopeBalancesForMonthBatch,
-  monthKeyFromDate,
+  envelopeBalancesAllTimeBatch,
   savingsEnvelopeBalanceAllTime,
 } from "@/lib/envelope-balance-server"
 import type { DistributionBehavior } from "@/lib/rebalance-math"
@@ -277,18 +276,17 @@ export async function processMonthlyBudgetAllocations(
   const envelopes = envelopeRows.filter((e) => isBudgetEnvelope(e.systemRole))
   if (envelopes.length === 0) return 0
 
-  const monthKey = monthKeyFromDate(now)
-  const monthBalances = await envelopeBalancesForMonthBatch(
-    userId,
-    envelopes.map((e) => e.id),
-    monthKey,
-  )
+  // Use all-time balances (with genesis floor) so a RESET sweep that ran earlier
+  // this same cron tick does not inflate the gap. Month balances include the sweep
+  // expense (dated today), which would make the gap = allotment + sweep amount and
+  // over-drain Savings on any month where the sweep fires.
+  const allTimeBalances = await envelopeBalancesAllTimeBatch(userId, envelopes.map((e) => e.id))
 
   type TopUpRow = { id: string; topUp: number }
   const topUps: TopUpRow[] = []
   let sumTopUp = 0
   for (const e of envelopes) {
-    const balance = monthBalances.get(e.id) ?? 0
+    const balance = allTimeBalances.get(e.id) ?? 0
     const topUp = allocationTopUpAmount({
       monthlyAllotment: e.monthlyAllotment,
       currentMonthBalance: balance,
@@ -476,11 +474,13 @@ async function resolveIrregularEnvelopeAmounts(
   const behavior = input.distributionBehavior
   if (!behavior) return null
 
-  const monthKey = input.dateIso.slice(0, 7)
-  const monthBalances = await envelopeBalancesForMonthBatch(
+  // Use all-time balance (credits minus expenses over the envelope's lifetime, including
+  // prior-month carryover) so that set_to_budget correctly computes gap = allotment − remaining.
+  // Month-scoped balance is negative after carry-forward users spend in the current period,
+  // causing the gap to be overstated and the income to be over-drained into envelopes.
+  const allTimeBalances = await envelopeBalancesAllTimeBatch(
     input.userId,
     envelopes.map((e) => e.id),
-    monthKey,
   )
   const savingsBalance = await savingsEnvelopeBalanceAllTime(input.userId, savingsId)
 
@@ -489,7 +489,7 @@ async function resolveIrregularEnvelopeAmounts(
     envelopes: envelopes.map((e) => ({
       id: e.id,
       monthlyAllotment: e.monthlyAllotment,
-      currentMonthBalance: monthBalances.get(e.id) ?? 0,
+      currentMonthBalance: allTimeBalances.get(e.id) ?? 0,
     })),
     grossUsd: gross,
     savingsBalance,
