@@ -6,7 +6,7 @@ import { useSession } from "next-auth/react"
 /**
  * Marks the browser as a returning user only after a successful sign-in.
  * Middleware uses `bitbudget_visited` to send anonymous visitors on `/` to `/auth`
- * instead of `/welcome`, without blocking `/welcome` or `/landing` for anyone.
+ * instead of `/landing`, without blocking `/welcome` or `/landing` for anyone.
  */
 export function ReturningUserCookie() {
   const { status } = useSession()

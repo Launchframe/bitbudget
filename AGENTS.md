@@ -429,7 +429,7 @@ Treat horizontal overflow, clipped controls, and fixed-width layouts on small sc
 
 ### Marketing routes & `bitbudget_visited`
 - **`/welcome`** and **`/landing`** are public for everyone (including logged-in users). Middleware must not redirect authenticated users away from them.
-- **`bitbudget_visited`** is set only after a **successful sign-in** (`components/returning-user-cookie.tsx`). Middleware uses it so unauthenticated visits to **`/`** go to **`/auth`** instead of **`/welcome`**. Do **not** set this cookie on `/auth` page load or from “Get Started” alone — that trapped users who hadn’t logged in yet and blocked re-reading the landing pages.
+- **`bitbudget_visited`** is set only after a **successful sign-in** (`components/returning-user-cookie.tsx`). Middleware uses it so unauthenticated visits to **`/`** go to **`/auth`** instead of **`/landing`**. Do **not** set this cookie on `/auth` page load or from “Get Started” alone — that trapped users who hadn’t logged in yet and blocked re-reading the landing pages. First-time anonymous `/` visits land on the Bitcoin-first pitch at `/landing`; `/welcome` remains the explicit vanilla path.
 
 ### API Routes
 - Every **user-scoped** API route starts with `const session = await auth()` and returns 401 if unauthenticated.
@@ -504,7 +504,7 @@ CI, fresh clones, and **local dev after merge** use **`prisma migrate deploy`**;
 
 **Only opportunity cost is gated.** Ledger funding (pay-yourself-first, Savings envelope, allocation legs) is **always on** for every user regardless of tier or entry point. Do not add flags or UI that disable the ledger.
 
-Bitcoin/sats/opportunity-cost features are controlled by `User.opportunityCostEnabled` (default `false`). New users get it from **entry point**: `/welcome` or app shell `/` → off; `/landing` → on. **Referral referees** inherit the flag from the **referrer** (code owner) at redeem and during onboarding via validate. **Premium** users can change it in Settings; free users do not see that control.
+Bitcoin/sats/opportunity-cost features are controlled by `User.opportunityCostEnabled` (default `false`). New users get it from **entry point**: `/welcome` → off; `/landing` or a first-time anonymous visit to `/` (which redirects to `/landing`) → on. **Referral referees** inherit the flag from the **referrer** (code owner) at redeem and during onboarding via validate. **Premium** users can change it in Settings; free users do not see that control.
 
 **Savings narrative UI** (hero card, goals, streaks, achievements, year-end recap) is controlled separately by `User.savingsExperience` (`engaged` | `dismissed`). When dismissed, the underlying ledger and Savings envelope still work; only motivational surfaces are hidden.
 

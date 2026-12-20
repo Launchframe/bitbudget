@@ -19,7 +19,7 @@ export const MARKETING_ENVELOPE_BUDGETING = {
 
 /** Shared CTA / trust paragraph (MIT, free core, optional Premium). */
 export const MARKETING_TRUST_PARAGRAPH =
-  "envelope budgeting and encryption are free on bitbudget.io. Optional Premium covers live bank sync and AI-powered capture so we can pay for Plaid and model usage—never required for private manual budgeting."
+  "Envelope budgeting and encryption are free on bitbudget.io. Optional Premium covers live bank sync and AI-powered capture so we can pay for Plaid and model usage—never required for private manual budgeting."
 
 export const MARKETING_TRUST_TAIL =
   "No ads, no data selling, no ad-tech tracking."
@@ -146,7 +146,7 @@ export const MARKETING_VARIANT_CONFIG: Record<
       },
       subhead:
         "BitBudget is a private, encrypted envelope budgeting app. This page is the streamlined view without Bitcoin opportunity-cost charts—same ledger, same encryption, different presentation.",
-      primaryCta: "Start Budgeting — Free",
+      primaryCta: "Start Budgeting",
     },
     features: {
       highlight: {
@@ -162,7 +162,7 @@ export const MARKETING_VARIANT_CONFIG: Record<
         step: "1",
         title: "Sign in securely",
         description:
-          "Use your email, Google, or GitHub account. Payees and notes are encrypted on your device; amounts, dates, and categories stay visible so income and reports can be delivered to you.",
+          "Use your Nostr extension, email, Google, or GitHub. Payees and notes are encrypted on your device; amounts, dates, and categories stay visible so income and reports can be delivered to you.",
       },
       HOW_BUDGET_SETUP,
       HOW_LOG_TXNS,

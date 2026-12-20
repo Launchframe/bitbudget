@@ -149,7 +149,7 @@ export function MarketingPitchPage({ variant }: { variant: MarketingPitchVariant
             >
               MIT-licensed open source
             </a>
-            ; {MARKETING_TRUST_PARAGRAPH} {MARKETING_TRUST_TAIL}
+            . {MARKETING_TRUST_PARAGRAPH} {MARKETING_TRUST_TAIL}
           </p>
           <button
             type="button"

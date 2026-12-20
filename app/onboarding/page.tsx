@@ -135,7 +135,7 @@ type Step =
 type IncomeMode = "regular" | "irregular" | "mix"
 type AllocPhase = "budget" | "savings-goal"
 
-// Opportunity cost is set from entry point (/welcome or / → vanilla off; /landing → btc on), not a separate step.
+// Opportunity cost is set from entry point (/welcome → vanilla off; /landing or first-time / → btc on), not a separate step.
 const STEPS: Step[] = [
   "referral",
   "security",

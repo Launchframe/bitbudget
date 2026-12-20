@@ -16,13 +16,13 @@ Pricing for Premium on the hosted tier is shown in-app (currently **$5/month** o
 
 ## Bitcoin-first product direction
 
-BitBudget’s public pitch leads with Bitcoin opportunity cost and sovereign budgeting. A simpler **vanilla** experience (no Bitcoin UI) remains available for users who prefer it—see [`/welcome`](https://bitbudget.io/welcome) vs the main [`/landing`](https://bitbudget.io/landing) pitch.
+BitBudget’s public pitch leads with Bitcoin opportunity cost and privacy-first budgeting. A simpler **vanilla** experience (no Bitcoin UI) remains available for users who prefer it—see [`/welcome`](https://bitbudget.io/welcome) vs the main [`/landing`](https://bitbudget.io/landing) pitch.
 
 ## Development
 
-See [AGENTS.md](AGENTS.md) for architecture, privacy rules, testing, and contributor conventions.
+See [AGENTS.md](AGENTS.md) for architecture, privacy rules, testing, and contributor conventions. Local Postgres and env setup is in [docs/local-development.md](docs/local-development.md).
 
-Quick start (Postgres + env):
+Quick start:
 
 ```bash
 pnpm install
