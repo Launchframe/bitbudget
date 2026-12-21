@@ -9,6 +9,7 @@ import { RunwayLoanDialog } from "@/components/runway-loan-dialog"
 import { RunwayRefillDialog } from "@/components/runway-refill-dialog"
 import { RunwayAddressWatch } from "@/components/runway-address-watch"
 import { refillStatus } from "@/lib/runway-refill"
+import { bitcoinWatchCaption } from "@/lib/wallet-confirmed-sats"
 import {
   borrowingAllowed,
   buildPlanPutBody,
@@ -188,6 +189,7 @@ export function RunwayPage() {
     nextPaycheckUsd,
     btcPriceUsd,
     bitcoinFromWatches,
+    saleOverlapSats,
     suggestedStressPercent,
     holdingsReady,
     compute,
@@ -627,15 +629,13 @@ export function RunwayPage() {
                       : "—"}
                 </span>
                 <span className="text-[11px] text-muted-foreground block mt-0.5">
-                  {plan.bitcoinOverrideSats != null
-                    ? watchCount > 0
-                      ? "You typed this. Watched wallets are not included."
-                      : "You typed this"
-                    : bitcoinFromWatches
-                      ? "From wallets you watch"
-                      : bitcoinUnset
-                        ? "Tap to enter"
-                        : "From your wallet"}
+                  {bitcoinWatchCaption({
+                    hasTypedOverride: plan.bitcoinOverrideSats != null,
+                    watchCount,
+                    bitcoinFromWatches,
+                    bitcoinUnset,
+                    saleOverlapSats,
+                  })}
                 </span>
               </button>
             </div>
@@ -681,13 +681,15 @@ export function RunwayPage() {
                 </p>
                 <MixBar label="Right now" share={need.actualBtcShare} color="#F7931A" />
                 <p className="text-xs text-muted-foreground">
-                  Cash cushion: {formatUsd(need.cashFloorUsedUsd)} — about {need.cashFloorMonths} month
-                  {need.cashFloorMonths === 1 ? "" : "s"} of spending kept in cash.
                   {cashUnset
-                    ? " Add your cash before this reads as a shortfall."
-                    : refill?.underFloor
-                      ? ` Short ${formatUsd(refill.shortfallUsd)} today.`
-                      : " You're at or above that cushion today."}
+                    ? "Add what you have above before this cushion means much."
+                    : `Cash cushion: ${formatUsd(need.cashFloorUsedUsd)} — about ${need.cashFloorMonths} month${
+                        need.cashFloorMonths === 1 ? "" : "s"
+                      } of spending kept in cash.${
+                        refill?.underFloor
+                          ? ` Short ${formatUsd(refill.shortfallUsd)} today.`
+                          : " You're at or above that cushion today."
+                      }`}
                 </p>
                 <RunwayAddressWatch />
               </div>

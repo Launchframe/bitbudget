@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest"
 import {
+  bitcoinWatchCaption,
   chainActivityCountsAsIncome,
   chainActivityCountsAsSpending,
+  exchangeSaleOverlapSats,
   runwayWalletSats,
   sumConfirmedSats,
   walletWatchInformsHoldings,
@@ -50,7 +52,29 @@ describe("runwayWalletSats", () => {
       { confirmedSats: 98_000_000, role: "wallet" },
       { confirmedSats: 2_000_000, role: "exchange" },
     ]
+    expect(exchangeSaleOverlapSats(watches, 2_000_000)).toBe(2_000_000)
     expect(runwayWalletSats(watches, 2_000_000)).toBe(98_000_000)
+  })
+
+  it("explains when an open sale was left out of the watch total", () => {
+    expect(
+      bitcoinWatchCaption({
+        hasTypedOverride: false,
+        watchCount: 1,
+        bitcoinFromWatches: true,
+        bitcoinUnset: false,
+        saleOverlapSats: 2_000_000,
+      }),
+    ).toBe("From wallets you watch. Bitcoin still on the way to a sale is left out.")
+    expect(
+      bitcoinWatchCaption({
+        hasTypedOverride: false,
+        watchCount: 1,
+        bitcoinFromWatches: true,
+        bitcoinUnset: false,
+        saleOverlapSats: 0,
+      }),
+    ).toBe("From wallets you watch")
   })
 
   it("subtracts only the sale size when the exchange balance is larger", () => {
