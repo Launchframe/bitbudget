@@ -13,7 +13,6 @@ import { bitcoinWatchCaption } from "@/lib/wallet-confirmed-sats"
 import {
   borrowingAllowed,
   buildPlanPutBody,
-  checkupMonthName,
   formatLiquidationRoomPct,
   formatSharePct,
   runwayHoldingsStatus,
@@ -27,6 +26,7 @@ import {
   runwayPrimaryAction,
   parseHoldingsOverrides,
   rollbackPlanPatch,
+  scenarioSignedDeltas,
   showBitcoinTotalField,
   showCashTotalField,
   RUNWAY_JUST_SETUP_KEY,
@@ -63,7 +63,6 @@ import {
   AlertCircle,
   ArrowDownToLine,
   Bitcoin,
-  CalendarCheck,
   ChevronDown,
   Plane,
   Plus,
@@ -210,7 +209,6 @@ export function RunwayPage() {
   const monthKey = getCurrentMonthKey()
   const configured = isRunwayConfigured(plan)
   const checkupReady = isCheckupReady(plan, monthKey)
-  const [showCheckup, setShowCheckup] = useState(false)
   // First Finish this visit should not immediately look like a monthly failure.
   // Read the flag after mount: a useState initializer sees no sessionStorage
   // during SSR, and hydration keeps that false value.
@@ -230,8 +228,8 @@ export function RunwayPage() {
     }
   }
 
-  // Mark this month's checkup opened once the user lands here (clears the card
-  // prompt). The banner stays visible for this visit via `showCheckup`.
+  // Mark this month's checkup opened once the user lands here (clears the
+  // dashboard aria / accent). No in-page banner — opening the page is enough.
   // Merge only the checkup key into whatever plan is current — never rebuild
   // from a stale `plan` closure, or a concurrent totals/scenario save is lost.
   const markedRef = useRef(false)
@@ -242,7 +240,6 @@ export function RunwayPage() {
   useEffect(() => {
     if (!sessionReady || !configured || !checkupReady || justSetup || markedRef.current || !planRef.current) return
     markedRef.current = true
-    const t = setTimeout(() => setShowCheckup(true), 0)
     fetch("/api/runway/checkup/opened", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -260,7 +257,6 @@ export function RunwayPage() {
       .catch(() => {
         /* best-effort */
       })
-    return () => clearTimeout(t)
   }, [configured, checkupReady, justSetup, sessionReady, monthKey, setPlan])
 
   const setupHoldings = runwayHoldingsStatus({
@@ -580,13 +576,6 @@ export function RunwayPage() {
             <X className="h-4 w-4" aria-hidden />
           </button>
         </div>
-      )}
-
-      {sessionReady && !justSetup && (showCheckup || checkupReady) && (
-        <p className="text-xs text-muted-foreground flex items-center gap-2 min-w-0">
-          <CalendarCheck className="h-3.5 w-3.5 text-[#F7931A] shrink-0" aria-hidden />
-          <span className="min-w-0">{checkupMonthName(monthKey)} check-in — anything changed since last month?</span>
-        </p>
       )}
 
       {need && (
@@ -1097,11 +1086,15 @@ function TotalsEditor({
   const [btc, setBtc] = useState(
     plan.bitcoinOverrideSats != null ? String(plan.bitcoinOverrideSats / SATS_PER_BTC) : "",
   )
+  // When envelopes already supply cash, keep the override behind an opt-in so
+  // the budget and runway do not drift apart by accident.
+  const [cashOverrideOpen, setCashOverrideOpen] = useState(askCash)
 
   const [formError, setFormError] = useState<string | null>(null)
+  const editingCash = askCash || cashOverrideOpen
 
   const save = () => {
-    const parsed = parseHoldingsOverrides(askCash ? cash : "", askBitcoin ? btc : "")
+    const parsed = parseHoldingsOverrides(editingCash ? cash : "", askBitcoin ? btc : "")
     if (!parsed.ok) {
       setFormError(parsed.error)
       return
@@ -1111,7 +1104,7 @@ function TotalsEditor({
     // Only touch the cash override when the field is shown. Leaving it out of
     // the patch keeps an existing override when we are not editing cash, and
     // parseHoldingsOverrides("") would otherwise clear it to null.
-    if (askCash) patch.cashOverrideUsd = parsed.cashOverrideUsd
+    if (editingCash) patch.cashOverrideUsd = parsed.cashOverrideUsd
     if (askBitcoin) patch.bitcoinOverrideSats = parsed.bitcoinOverrideSats
     if (Object.keys(patch).length === 0) {
       onDone()
@@ -1122,9 +1115,9 @@ function TotalsEditor({
   }
 
   const hint =
-    askCash && askBitcoin
+    editingCash && askBitcoin
       ? "Type a total to override what we calculate — leave blank to use your budget and wallet."
-      : askCash
+      : editingCash
         ? "Type a cash total to override your envelopes — leave blank to use your budget."
         : askBitcoin
           ? "Type a bitcoin total until a watched wallet supplies it — leave blank to clear an override."
@@ -1133,13 +1126,13 @@ function TotalsEditor({
   return (
     <div className="flex flex-col gap-3">
       <p className="text-xs text-muted-foreground">{hint}</p>
-      {(askCash || askBitcoin) && (
+      {(editingCash || askBitcoin) && (
         <div
           className={`grid grid-cols-1 gap-3 ${
-            askCash && askBitcoin ? "sm:grid-cols-2" : ""
+            editingCash && askBitcoin ? "sm:grid-cols-2" : ""
           }`}
         >
-          {askCash && (
+          {editingCash && (
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="totals-cash">Cash total (USD)</Label>
               <Input
@@ -1153,6 +1146,11 @@ function TotalsEditor({
                 onChange={(e) => setCash(e.target.value)}
                 className="bg-[#1A1A1A] border-[#333]"
               />
+              {!askCash && (
+                <p className="text-[11px] text-muted-foreground">
+                  This replaces your savings and envelopes. Clear it to follow your budget again.
+                </p>
+              )}
             </div>
           )}
           {askBitcoin && (
@@ -1172,6 +1170,15 @@ function TotalsEditor({
             </div>
           )}
         </div>
+      )}
+      {!askCash && !cashOverrideOpen && (
+        <button
+          type="button"
+          onClick={() => setCashOverrideOpen(true)}
+          className="text-xs text-[#F7931A] hover:underline self-start"
+        >
+          Use a different cash total
+        </button>
       )}
       {formError && (
         <p className="text-xs text-amber-400/95" role="alert">
@@ -1293,11 +1300,49 @@ function BillList({
   )
 }
 
+function DirectionToggle({
+  legend,
+  value,
+  onChange,
+  options,
+}: {
+  legend: string
+  value: string
+  onChange: (v: string) => void
+  options: { value: string; title: string }[]
+}) {
+  return (
+    <div role="radiogroup" aria-label={legend} className="grid grid-cols-2 gap-2">
+      {options.map((opt) => {
+        const selected = value === opt.value
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            onClick={() => onChange(opt.value)}
+            className={`text-left rounded-xl border px-2.5 py-2 text-xs transition-colors min-w-0 ${
+              selected
+                ? "border-[#F7931A] bg-[#F7931A]/10 text-foreground"
+                : "border-[#333] text-muted-foreground hover:border-[#555]"
+            }`}
+          >
+            {opt.title}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 function ScenarioAdder({ onAdd }: { onAdd: (sc: RunwayScenario) => void }) {
   const [open, setOpen] = useState(false)
   const [label, setLabel] = useState("")
   const [monthly, setMonthly] = useState("")
   const [oneTime, setOneTime] = useState("")
+  const [monthlyDir, setMonthlyDir] = useState<"frees" | "costs">("frees")
+  const [oneTimeDir, setOneTimeDir] = useState<"in" | "out">("in")
 
   if (!open) {
     return (
@@ -1316,18 +1361,24 @@ function ScenarioAdder({ onAdd }: { onAdd: (sc: RunwayScenario) => void }) {
 
   const add = () => {
     if (!label.trim()) return
-    const monthlyNum = parseFloat(monthly) || 0
-    const oneTimeNum = parseFloat(oneTime) || 0
+    const { monthlyDeltaUsd, oneTimeUsd } = scenarioSignedDeltas({
+      monthlyAmount: parseFloat(monthly) || 0,
+      monthlyFrees: monthlyDir === "frees",
+      oneTimeAmount: parseFloat(oneTime) || 0,
+      oneTimeIn: oneTimeDir === "in",
+    })
     onAdd({
       id: newId(),
       label: label.trim(),
-      monthlyDeltaUsd: monthlyNum,
-      oneTimeUsd: oneTimeNum,
+      monthlyDeltaUsd,
+      oneTimeUsd,
       enabled: true,
     })
     setLabel("")
     setMonthly("")
     setOneTime("")
+    setMonthlyDir("frees")
+    setOneTimeDir("in")
     setOpen(false)
   }
 
@@ -1345,27 +1396,47 @@ function ScenarioAdder({ onAdd }: { onAdd: (sc: RunwayScenario) => void }) {
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="scenario-monthly">Monthly change (USD)</Label>
+          <Label htmlFor="scenario-monthly">Monthly amount (USD)</Label>
+          <DirectionToggle
+            legend="Monthly direction"
+            value={monthlyDir}
+            onChange={(v) => setMonthlyDir(v as "frees" | "costs")}
+            options={[
+              { value: "frees", title: "This frees up money" },
+              { value: "costs", title: "This costs money" },
+            ]}
+          />
           <Input
             id="scenario-monthly"
             type="number"
             inputMode="decimal"
+            min={0}
             step="0.01"
             value={monthly}
-            placeholder="-300"
+            placeholder="300"
             onChange={(e) => setMonthly(e.target.value)}
             className="bg-[#1A1A1A] border-[#333]"
           />
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="scenario-onetime">One-time amount (USD)</Label>
+          <DirectionToggle
+            legend="One-time direction"
+            value={oneTimeDir}
+            onChange={(v) => setOneTimeDir(v as "in" | "out")}
+            options={[
+              { value: "in", title: "Money in" },
+              { value: "out", title: "Money out" },
+            ]}
+          />
           <Input
             id="scenario-onetime"
             type="number"
             inputMode="decimal"
+            min={0}
             step="0.01"
             value={oneTime}
-            placeholder="+5000"
+            placeholder="5000"
             onChange={(e) => setOneTime(e.target.value)}
             className="bg-[#1A1A1A] border-[#333]"
           />

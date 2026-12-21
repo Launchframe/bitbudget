@@ -28,6 +28,7 @@ import {
   runwayMonthsHeadline,
   runwayPrimaryAction,
   shouldPromptHoldings,
+  scenarioSignedDeltas,
   showBitcoinTotalField,
   showCashTotalField,
   satsToUsd,
@@ -654,6 +655,42 @@ describe("runway glance copy", () => {
         watchCount: 0,
       }),
     ).toBe(true)
+  })
+
+  it("maps what-if directions to stored scenario signs without a sign puzzle", () => {
+    expect(
+      scenarioSignedDeltas({
+        monthlyAmount: 300,
+        monthlyFrees: true,
+        oneTimeAmount: 5_000,
+        oneTimeIn: true,
+      }),
+    ).toEqual({ monthlyDeltaUsd: -300, oneTimeUsd: 5_000 })
+    expect(
+      scenarioSignedDeltas({
+        monthlyAmount: 100,
+        monthlyFrees: false,
+        oneTimeAmount: 50,
+        oneTimeIn: false,
+      }),
+    ).toEqual({ monthlyDeltaUsd: 100, oneTimeUsd: -50 })
+    // Typed minuses must not flip the chosen direction.
+    expect(
+      scenarioSignedDeltas({
+        monthlyAmount: -200,
+        monthlyFrees: true,
+        oneTimeAmount: -1_000,
+        oneTimeIn: false,
+      }),
+    ).toEqual({ monthlyDeltaUsd: -200, oneTimeUsd: -1_000 })
+    expect(
+      scenarioSignedDeltas({
+        monthlyAmount: Number.NaN,
+        monthlyFrees: false,
+        oneTimeAmount: Number.POSITIVE_INFINITY,
+        oneTimeIn: true,
+      }),
+    ).toEqual({ monthlyDeltaUsd: 0, oneTimeUsd: 0 })
   })
 })
 

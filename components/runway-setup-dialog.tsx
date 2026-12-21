@@ -52,6 +52,9 @@ const STEP_SUBTITLES = [
   "What you'll bring in, and what life costs each month.",
 ]
 
+/** Stable id so re-running setup updates the optional bill instead of duplicating. */
+const SETUP_NEW_BILLS_LINE_ID = "setup-new-monthly-bills"
+
 interface RunwaySetupDraft {
   v: 1
   step: number
@@ -65,6 +68,8 @@ interface RunwaySetupDraft {
   livingBaselineUsd: string
   cashHoldings?: string
   btcHoldings?: string
+  /** Optional new monthly bills after step-back (USD string). */
+  newMonthlyBills?: string
 }
 
 function isDraft(v: unknown): v is RunwaySetupDraft {
@@ -207,6 +212,7 @@ export function RunwaySetupDialog({
   const [livingBaselineUsd, setLivingBaselineUsd] = useState("")
   const [cashHoldings, setCashHoldings] = useState("")
   const [btcHoldings, setBtcHoldings] = useState("")
+  const [newMonthlyBills, setNewMonthlyBills] = useState("")
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [clearOpen, setClearOpen] = useState(false)
@@ -240,6 +246,7 @@ export function RunwaySetupDialog({
       setLivingBaselineUsd(draft.livingBaselineUsd)
       setCashHoldings(draft.cashHoldings ?? "")
       setBtcHoldings(draft.btcHoldings ?? "")
+      setNewMonthlyBills(draft.newMonthlyBills ?? "")
       return
     }
     // Prefill from an existing plan (editing) or sensible defaults.
@@ -257,8 +264,15 @@ export function RunwaySetupDialog({
           ? String(plan.livingBaselineOverrideUsd)
           : livingFallback,
       )
+      const setupBill = plan.plannedLines.find((l) => l.id === SETUP_NEW_BILLS_LINE_ID)
+      setNewMonthlyBills(
+        setupBill && Number.isFinite(setupBill.monthlyUsd) && setupBill.monthlyUsd > 0
+          ? String(setupBill.monthlyUsd)
+          : "",
+      )
     } else {
       setLivingBaselineUsd(livingFallback)
+      setNewMonthlyBills("")
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
@@ -279,6 +293,7 @@ export function RunwaySetupDialog({
       livingBaselineUsd,
       cashHoldings,
       btcHoldings,
+      newMonthlyBills,
     })
   }, [
     open,
@@ -293,6 +308,7 @@ export function RunwaySetupDialog({
     livingBaselineUsd,
     cashHoldings,
     btcHoldings,
+    newMonthlyBills,
   ])
 
   const resetState = useCallback(() => {
@@ -307,6 +323,7 @@ export function RunwaySetupDialog({
     setLivingBaselineUsd(livingFallback)
     setCashHoldings("")
     setBtcHoldings("")
+    setNewMonthlyBills("")
     setError(null)
   }, [livingFallback])
 
@@ -374,6 +391,25 @@ export function RunwaySetupDialog({
         ? { bitcoinOverrideSats: Math.round(btcNum * SATS_PER_BTC) }
         : {}),
     }
+    // Keep page-edited bills; optionally upsert one "new monthly bills" line from
+    // this wizard field. Empty leaves other lines alone and drops a prior setup line.
+    const existingLines = (plan?.plannedLines ?? []).filter(
+      (l) => l.id !== SETUP_NEW_BILLS_LINE_ID,
+    )
+    const billsNum = parseFloat(newMonthlyBills)
+    const plannedLines =
+      newMonthlyBills.trim() !== "" && Number.isFinite(billsNum) && billsNum > 0
+        ? [
+            ...existingLines,
+            {
+              id: SETUP_NEW_BILLS_LINE_ID,
+              group: "other" as const,
+              label: "New monthly bills",
+              monthlyUsd: Math.round(billsNum * 100) / 100,
+              mode: "add" as const,
+            },
+          ]
+        : existingLines
     const body = {
       ...(plan ?? {}),
       phase,
@@ -384,9 +420,7 @@ export function RunwaySetupDialog({
       dipResponse,
       btcSharePreference,
       borrowStance,
-      // Bills are edited on the plan page. The wizard no longer shows them, so
-      // a stale setup draft must not rebuild or drop those lines.
-      plannedLines: plan?.plannedLines ?? [],
+      plannedLines,
       ...holdingsPatch,
       ...seedStress,
     }
@@ -434,6 +468,7 @@ export function RunwaySetupDialog({
     askBitcoin,
     cashHoldings,
     btcHoldings,
+    newMonthlyBills,
     onSaved,
     onOpenChange,
   ])
@@ -620,6 +655,14 @@ export function RunwaySetupDialog({
                 value={livingBaselineUsd}
                 onChange={setLivingBaselineUsd}
                 placeholder={livingFallback || "0"}
+              />
+              <MoneyField
+                id="runway-new-bills"
+                label="Any new monthly bills after you step back?"
+                hint="Optional — health insurance, tools, anything that starts later. Leave at 0 if none."
+                value={newMonthlyBills}
+                onChange={setNewMonthlyBills}
+                placeholder="0"
               />
               {(askCash || askBitcoin) && (
                 <div className="flex flex-col gap-3 rounded-xl border border-[#1F1F1F] bg-[#1A1A1A]/40 p-3">

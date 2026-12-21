@@ -13,7 +13,7 @@ import {
 } from "@/lib/runway-ui"
 import { refillStatus } from "@/lib/runway-refill"
 import { useEffect, useState } from "react"
-import { ArrowRight, CalendarCheck, Plane } from "lucide-react"
+import { ArrowRight, Plane } from "lucide-react"
 
 /**
  * Compact dashboard entry point into Runway. Phones reach Runway through this
@@ -132,17 +132,9 @@ export function RunwayDashboardCard() {
         <Plane className="h-5 w-5 text-[#F7931A]" aria-hidden />
       </div>
       <div className={textCol}>
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs text-muted-foreground uppercase tracking-wider">
-            {title}
-          </span>
-          {checkupReady && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#F7931A]/15 text-[#F7931A]">
-              <CalendarCheck className="h-3 w-3" aria-hidden />
-              {checkupMonthName(monthKey)} checkup ready
-            </span>
-          )}
-        </div>
+        <span className="text-xs text-muted-foreground uppercase tracking-wider">
+          {title}
+        </span>
         <span className="text-sm text-foreground break-words">{detail}</span>
       </div>
       <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0 group-hover:text-[#F7931A] transition-colors" aria-hidden />
