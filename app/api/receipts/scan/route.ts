@@ -4,12 +4,14 @@ import { prisma } from "@/lib/db"
 import { premiumForbiddenResponse, requirePremiumOrTrial } from "@/lib/subscription"
 import { matchEnvelope } from "@/lib/envelope-matcher"
 import { parseReceiptText, parseItemizedReceiptText } from "@/lib/receipt-parser"
+import { fetchOpenAiChatCompletion } from "@/lib/openai-chat"
 import {
   RECEIPT_EXTRACTION_PROMPT,
   RECEIPT_EXTRACTION_MODEL_ID,
   RECEIPT_SCAN_MAX_BYTES,
   formatModelDisplayName,
   normalizeScanExtraction,
+  receiptExtractionModelId,
   resolveReceiptFileKind,
 } from "@/lib/receipt-scan-validate"
 import {
@@ -18,19 +20,14 @@ import {
   parseItemizedModelOutput,
 } from "@/lib/shopping-receipt"
 import { isFoldStatementText, parseFoldPdfText } from "@/lib/fold-pdf-parser"
+import { pdfExtractionErrorMessage, receiptScanHttpStatus } from "@/lib/receipt-scan-errors"
+import { unsupportedStatementPdfMessage } from "@/lib/statement-pdf-hints"
 
 /** Native canvas + pdf-parse; must not run on Edge. */
 export const runtime = "nodejs"
 
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY
 
-function httpStatusFromError(err: unknown): number | undefined {
-  if (err !== null && typeof err === "object" && "status" in err) {
-    const s = (err as { status: unknown }).status
-    if (typeof s === "number" && s >= 100 && s < 600) return s
-  }
-  return undefined
-}
 
 interface ExtractionResult {
   payee: string
@@ -48,26 +45,18 @@ async function extractFromImage(
   apiKey: string,
 ): Promise<ExtractionResult> {
   const start = Date.now()
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: RECEIPT_EXTRACTION_MODEL_ID,
-      messages: [
-        {
-          role: "user",
-          content: [
-            { type: "text", text: RECEIPT_EXTRACTION_PROMPT },
-            { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64}` } },
-          ],
-        },
-      ],
-      max_tokens: 200,
-      temperature: 0,
-    }),
+  const modelId = receiptExtractionModelId()
+  const res = await fetchOpenAiChatCompletion(apiKey, {
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: RECEIPT_EXTRACTION_PROMPT },
+          { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64}` } },
+        ],
+      },
+    ],
+    maxCompletionTokens: 200,
   })
   const processingMs = Date.now() - start
 
@@ -92,7 +81,7 @@ async function extractFromImage(
   }
   return {
     ...normalizeScanExtraction(parsed as Record<string, unknown>),
-    model: RECEIPT_EXTRACTION_MODEL_ID,
+    model: modelId,
     processingMs,
   }
 }
@@ -102,26 +91,17 @@ async function extractItemizedFromImage(
   mimeType: string,
   apiKey: string,
 ): Promise<unknown> {
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: RECEIPT_EXTRACTION_MODEL_ID,
-      messages: [
-        {
-          role: "user",
-          content: [
-            { type: "text", text: ITEMIZED_RECEIPT_EXTRACTION_PROMPT },
-            { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64}` } },
-          ],
-        },
-      ],
-      max_tokens: ITEMIZED_RECEIPT_MAX_TOKENS,
-      temperature: 0,
-    }),
+  const res = await fetchOpenAiChatCompletion(apiKey, {
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: ITEMIZED_RECEIPT_EXTRACTION_PROMPT },
+          { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64}` } },
+        ],
+      },
+    ],
+    maxCompletionTokens: ITEMIZED_RECEIPT_MAX_TOKENS,
   })
   if (!res.ok) {
     throw new Error("Could not read this receipt")
@@ -209,7 +189,10 @@ export async function POST(req: NextRequest) {
       } catch (extractErr) {
         // E2E fixtures may be minimal/invalid PDFs; fall through to deterministic mock receipt.
         if (process.env.E2E_TEST !== "true") {
-          throw extractErr
+          return NextResponse.json(
+            { error: pdfExtractionErrorMessage(extractErr) },
+            { status: 422 },
+          )
         }
       }
       if (!text && process.env.E2E_TEST !== "true") {
@@ -230,6 +213,11 @@ export async function POST(req: NextRequest) {
           meta: stmtResult.meta,
           format: "fold_pdf",
         })
+      }
+
+      const statementHint = text ? unsupportedStatementPdfMessage(text) : null
+      if (statementHint) {
+        return NextResponse.json({ error: statementHint }, { status: 422 })
       }
 
       // Not a statement — fall through to receipt processing (requires premium + OpenAI)
@@ -259,7 +247,7 @@ export async function POST(req: NextRequest) {
         return noStoreJson({
           type: "itemized_receipt",
           ...parseItemizedModelOutput(raw),
-          model: formatModelDisplayName(RECEIPT_EXTRACTION_MODEL_ID),
+          model: formatModelDisplayName(receiptExtractionModelId()),
         })
       }
       const result = await parseReceiptText(text)
@@ -301,7 +289,7 @@ export async function POST(req: NextRequest) {
       return noStoreJson({
         type: "itemized_receipt",
         ...parseItemizedModelOutput(raw),
-        model: formatModelDisplayName(RECEIPT_EXTRACTION_MODEL_ID),
+        model: formatModelDisplayName(receiptExtractionModelId()),
       })
     }
     const result = await extractFromImage(base64, kind, OPENAI_API_KEY)
@@ -310,13 +298,12 @@ export async function POST(req: NextRequest) {
     )
   } catch (err) {
     console.error("receipt scan error:", err)
-    const errorMessage = "Failed to scan receipt. Please try another image or PDF."
-    let status = httpStatusFromError(err) ?? 500
-    if (status === 500 && err instanceof Error) {
-      const msg = err.message.toLowerCase()
-      if (msg.includes("network") || msg.includes("timeout") || msg.includes("openai") || msg.includes("fetch")) {
-        status = 502
-      }
+    const status = receiptScanHttpStatus(err)
+    let errorMessage = "Failed to scan receipt. Please try another image or PDF."
+    if (status === 422 && err instanceof Error) {
+      errorMessage = /could not parse/i.test(err.message)
+        ? "Could not read purchase details from this file. For bank statements, upload a CSV export or a Fold statement PDF."
+        : err.message.replace(/\.$/, "")
     }
     return NextResponse.json({ error: errorMessage }, { status })
   }
@@ -394,6 +381,6 @@ function itemizedE2eMock() {
         { description: "Groceries", quantity: 1, unit: "each", amount: "38.00", confidence: 0.9 },
       ],
     }),
-    model: formatModelDisplayName(RECEIPT_EXTRACTION_MODEL_ID),
+    model: formatModelDisplayName(receiptExtractionModelId()),
   }
 }

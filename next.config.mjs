@@ -5,6 +5,13 @@ const nextConfig = {
   // Native addon; Turbopack cannot bundle it (js-binding is not ESM-placeable).
   // pdf-parse → pdfjs-dist: bundling breaks worker resolution ("Cannot find module ... pdf.worker.mjs").
   serverExternalPackages: ["@napi-rs/canvas", "pdf-parse", "pdfjs-dist"],
+  // Ensure pdfjs worker + native canvas bindings are present in the Vercel serverless bundle.
+  outputFileTracingIncludes: {
+    "/api/receipts/scan": [
+      "./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
+      "./node_modules/@napi-rs/canvas/**/*",
+    ],
+  },
   images: {
     unoptimized: true,
   },

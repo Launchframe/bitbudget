@@ -1,3 +1,8 @@
+import {
+  OPENAI_CHAT_MODEL_DEFAULT,
+  resolveOpenAiChatModelId,
+} from "@/lib/openai-chat"
+
 export const RECEIPT_EXTRACTION_PROMPT = `You are a receipt parser. Extract the following from this receipt:
 1. payee — the merchant/store/company name
 2. amount — the total amount paid (number only, no currency symbol)
@@ -13,8 +18,13 @@ export const RECEIPT_SCAN_LOW_CONFIDENCE_THRESHOLD = 0.8
 /** Max upload size for receipt scan (DoS / OpenAI cost control). */
 export const RECEIPT_SCAN_MAX_BYTES = 12 * 1024 * 1024
 
-/** Internal model ID used for receipt extraction. */
-export const RECEIPT_EXTRACTION_MODEL_ID = "gpt-4o-mini"
+/** Default model ID for receipt extraction (override at runtime via `OPENAI_CHAT_MODEL`). */
+export const RECEIPT_EXTRACTION_MODEL_ID = OPENAI_CHAT_MODEL_DEFAULT
+
+/** Model ID used for the current receipt extraction request. */
+export function receiptExtractionModelId(): string {
+  return resolveOpenAiChatModelId()
+}
 
 /**
  * Friendly display name for an AI model ID.
@@ -22,8 +32,11 @@ export const RECEIPT_EXTRACTION_MODEL_ID = "gpt-4o-mini"
  */
 export function formatModelDisplayName(modelId: string): string {
   const known: Record<string, string> = {
+    "gpt-6-luna": "GPT-6 Luna",
     "gpt-4o-mini": "GPT-4o mini",
     "gpt-4o": "GPT-4o",
+    "gpt-4.1": "GPT-4.1",
+    "gpt-4.1-mini": "GPT-4.1 mini",
     "gpt-4-turbo": "GPT-4 Turbo",
     "gpt-4-vision-preview": "GPT-4 Vision",
   }
@@ -32,7 +45,7 @@ export function formatModelDisplayName(modelId: string): string {
 
 /** Stats from a receipt or statement scan — safe to surface to the user. */
 export interface ReceiptScanStats {
-  /** Friendly display name of the AI model used, e.g. "GPT-4o mini". */
+  /** Friendly display name of the AI model used, e.g. "GPT-6 Luna". */
   model: string
   /** Wall-clock time for the AI extraction step in milliseconds. */
   processingMs: number

@@ -39,7 +39,7 @@ test.describe("Receipt scan → New Transaction prefill", () => {
     await expect(page.getByRole("button", { name: "Show scan details" })).toBeVisible()
     await page.getByRole("button", { name: "Show scan details" }).click()
     await expect(page.getByText("Reading quality")).toBeVisible()
-    await expect(page.getByText("GPT-4o mini")).toBeVisible()
+    await expect(page.getByText("GPT-6 Luna")).toBeVisible()
   })
 
   test("PDF upload prefills transaction fields", async ({ page, baseURL }) => {
@@ -67,6 +67,6 @@ test.describe("Receipt scan → New Transaction prefill", () => {
     await page.getByRole("button", { name: "Show scan details" }).click()
     await expect(page.getByText("Reading quality")).toBeVisible()
     await expect(page.getByText("PDF document")).toBeVisible()
-    await expect(page.getByText("GPT-4o mini")).toBeVisible()
+    await expect(page.getByText("GPT-6 Luna")).toBeVisible()
   })
 })
