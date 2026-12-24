@@ -15,6 +15,7 @@ vi.mock("@/lib/db", () => ({
 import { prisma } from "@/lib/db"
 import {
   calculateXbtOpportunityCost,
+  fetchXbtPriceHistory,
   getXbtPriceForDate,
   usdToXbtSats,
   xbtSatsPerDollar,
@@ -51,6 +52,66 @@ describe("getXbtPriceForDate", () => {
     const before = "2020-01-01"
     expect(before < XBT_MARKET_GENESIS).toBe(true)
     await expect(getXbtPriceForDate(before)).resolves.toBeNull()
+  })
+
+  it("does not use today's spot for a historical post-genesis gap on cold cache", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-24T12:00:00.000Z"))
+    xbt.findUnique.mockResolvedValue(null)
+    xbt.findFirst.mockResolvedValue(null)
+    await expect(getXbtPriceForDate("2026-10-01")).resolves.toBeNull()
+    vi.useRealTimers()
+  })
+
+  it("uses cached or live spot only when the requested date is today UTC", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-24T15:00:00.000Z"))
+    const today = "2026-12-24"
+    xbt.findUnique.mockImplementation(async ({ where }: { where: { date: string } }) => {
+      if (where.date === today) {
+        return { date: today, priceUsd: 310, fetchedAt: new Date() }
+      }
+      return null
+    })
+    xbt.findFirst.mockResolvedValue(null)
+    await expect(getXbtPriceForDate(today)).resolves.toBe(310)
+    vi.useRealTimers()
+  })
+})
+
+describe("fetchXbtPriceHistory", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("passes AbortSignal.timeout on Neoxa fetch calls", async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string | URL) => {
+      const href = typeof url === "string" ? url : url.toString()
+      if (href.includes("ticker")) {
+        return { ok: true, json: async () => ({ success: true, ticker: { lastPrice: 100 } }) }
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          success: true,
+          pair: "BTCB2_USDC",
+          interval: "1d",
+          candles: [],
+        }),
+      }
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    xbt.findMany.mockResolvedValue([])
+    xbt.findUnique.mockResolvedValue(null)
+    xbt.findFirst.mockResolvedValue(null)
+
+    await fetchXbtPriceHistory(30)
+
+    for (const call of fetchMock.mock.calls) {
+      const opts = call[1] as RequestInit | undefined
+      expect(opts?.signal).toBeDefined()
+    }
+    vi.unstubAllGlobals()
   })
 })
 

@@ -1,4 +1,5 @@
 import { transactionCalendarDay } from "@/lib/transaction-dates"
+import { todayUtcIso } from "@/lib/transaction-visibility"
 
 export interface ReferencePricePoint {
   date: string
@@ -27,7 +28,10 @@ export function priceOnDateFromHistory(
   if (priceMap[d]) return priceMap[d]
 
   const first = priceHistory[0]
-  if (!first) return currentPrice ?? 0
+  if (!first) {
+    if (options.allowBeforeFirst) return currentPrice ?? 0
+    return d === todayUtcIso() ? (currentPrice ?? 0) : 0
+  }
   if (!options.allowBeforeFirst && d < first.date) return 0
 
   let closest = options.allowBeforeFirst ? first.price : 0

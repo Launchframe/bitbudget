@@ -10,6 +10,8 @@ import {
 
 export { XBT_MARKET_GENESIS, NEOXA_XBT_PAIR } from "@/lib/xbt-price-neoxa"
 
+const NEOXA_FETCH_TIMEOUT_MS = 8_000
+
 /**
  * Fetch Neoxa daily candles for BTCB2_USDC, upsert into XbtPriceCache, and
  * return the full cached map plus a spot price (ticker last, else today/latest).
@@ -57,7 +59,7 @@ export async function fetchXbtPriceHistory(
 
   try {
     const url = neoxaCandlesUrl(undefined, { interval: "1d", limit: 1000 })
-    const res = await fetch(url)
+    const res = await fetch(url, { signal: AbortSignal.timeout(NEOXA_FETCH_TIMEOUT_MS) })
     if (!res.ok) {
       const body = await res.text().catch(() => "")
       console.error(`[xbt-price] Neoxa candles ${res.status}: ${body.slice(0, 200)}`)
@@ -94,7 +96,10 @@ export async function fetchXbtPriceHistory(
 
 async function fetchNeoxaTickerPrice(): Promise<number | null> {
   try {
-    const res = await fetch(neoxaTickerUrl(), { next: { revalidate: 300 } })
+    const res = await fetch(neoxaTickerUrl(), {
+      next: { revalidate: 300 },
+      signal: AbortSignal.timeout(NEOXA_FETCH_TIMEOUT_MS),
+    })
     if (!res.ok) return null
     return parseNeoxaTickerLastPrice(await res.json())
   } catch {
@@ -151,10 +156,12 @@ export async function getCurrentXbtPrice(): Promise<number> {
 
 /**
  * Look up the cached XBT price for a specific date (YYYY-MM-DD).
- * Falls back to the nearest earlier cached price, then to getCurrentXbtPrice.
+ * Falls back to the nearest earlier cached close.
  *
- * Pre-listing dates (before Neoxa published any candle) return null after the
- * nearest-earlier miss — callers in XBT flavor must not substitute BTC here.
+ * Aligns with client `priceOnDateFromHistory({ allowBeforeFirst: false })`:
+ * missing historical candles return null (never invent a mark from today's
+ * spot). Spot is allowed only for **today UTC** when the cache still has no
+ * row for that day (cold start).
  */
 export async function getXbtPriceForDate(date: string): Promise<number | null> {
   const exact = await prisma.xbtPriceCache.findUnique({ where: { date } })
@@ -166,13 +173,13 @@ export async function getXbtPriceForDate(date: string): Promise<number | null> {
   })
   if (nearest) return nearest.priceUsd
 
-  // Only fall through to "current" when the requested day is on/after market
-  // genesis; older expenses stay without an XBT mark (follow XBT settings —
-  // do not borrow BTC/USD).
-  if (date < XBT_MARKET_GENESIS) return null
+  const todayUtc = new Date().toISOString().slice(0, 10)
+  if (date === todayUtc) {
+    const current = await getCurrentXbtPrice()
+    return current > 0 ? current : null
+  }
 
-  const current = await getCurrentXbtPrice()
-  return current > 0 ? current : null
+  return null
 }
 
 /** Opportunity-cost math is identical for XBT and BTC; amount / priceAt * current. */
