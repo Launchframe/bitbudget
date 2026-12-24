@@ -29,8 +29,25 @@ export function spendAmountUsdFromSend(input: {
   const price = input.btcPriceUsd
   if (price == null || !(price > 0)) return null
   const usd = satsToUsd(Math.abs(input.netSats), price)
-  if (!Number.isFinite(usd) || usd <= 0) return null
-  return Math.round(usd * 100) / 100
+  if (!Number.isFinite(usd)) return null
+  const rounded = Math.round(usd * 100) / 100
+  if (rounded <= 0) return null
+  return rounded
+}
+
+/** Historical daily price when available, otherwise spot. */
+export function chainSendBtcPriceUsd(input: {
+  unixSeconds: number | null
+  todayIso: string
+  getPriceOnDate: (date: string) => number
+  spotBtcPriceUsd: number | null
+}): number | null {
+  const day = chainMovementCalendarDay(input.unixSeconds, input.todayIso)
+  const historical = input.getPriceOnDate(day)
+  if (Number.isFinite(historical) && historical > 0) return historical
+  const spot = input.spotBtcPriceUsd
+  if (spot != null && spot > 0) return spot
+  return null
 }
 
 export function canMarkChainSendAsSpending(input: {

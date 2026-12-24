@@ -5,6 +5,47 @@
 
 export const DEFAULT_ESPLORA_BASE = "https://mempool.space/api"
 
+const ALLOWED_ESPLORA_HOSTS = new Set(["mempool.space"])
+
+/** Mainnet txid hex (64 chars). Rejects storage-poisoning keys like `__proto__`. */
+const BITCOIN_TXID_RE = /^[0-9a-f]{64}$/i
+
+export function isValidBitcoinTxid(txid: string): boolean {
+  return BITCOIN_TXID_RE.test(txid.trim())
+}
+
+/**
+ * Esplora base URL for browser lookups. Production allows mempool.space only;
+ * tests may use localhost or `*.test` hosts.
+ */
+export function resolveEsploraBaseUrl(baseUrl?: string): string {
+  const base = (baseUrl ?? DEFAULT_ESPLORA_BASE).replace(/\/$/, "")
+  const defaultBase = DEFAULT_ESPLORA_BASE.replace(/\/$/, "")
+  if (base === defaultBase) return base
+
+  let parsed: URL
+  try {
+    parsed = new URL(base.includes("://") ? base : `https://${base}`)
+  } catch {
+    throw new Error("Invalid Esplora base URL")
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error("Invalid Esplora base URL")
+  }
+  const host = parsed.hostname.toLowerCase()
+  const testHost =
+    process.env.NODE_ENV === "test" ||
+    process.env.VITEST === "true" ||
+    typeof process.env.VITEST_WORKER_ID === "string"
+  if (testHost && (host === "localhost" || host.endsWith(".test"))) {
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/$/, "")}`
+  }
+  if (!ALLOWED_ESPLORA_HOSTS.has(host)) {
+    throw new Error("Esplora base URL not allowed")
+  }
+  return `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/$/, "")}`
+}
+
 const BASE58_ADDRESS = /^[13][a-km-zA-HJ-NP-Z1-9]{25,34}$/
 const BECH32_ADDRESS = /^bc1[02-9ac-hj-np-z]{11,87}$/i
 
@@ -119,6 +160,18 @@ function outputSats(out: unknown): number {
   return value
 }
 
+/** Whether an address has ever appeared on-chain (receive or spend). */
+export function addressUsedFromEsploraBody(body: unknown): boolean | null {
+  if (!body || typeof body !== "object") return null
+  const chain = (body as { chain_stats?: unknown }).chain_stats
+  if (!chain || typeof chain !== "object") return null
+  const funded = (chain as { funded_txo_count?: unknown }).funded_txo_count
+  const spent = (chain as { spent_txo_count?: unknown }).spent_txo_count
+  if (typeof funded !== "number" || typeof spent !== "number") return null
+  if (!Number.isFinite(funded) || !Number.isFinite(spent) || funded < 0 || spent < 0) return null
+  return funded > 0 || spent > 0
+}
+
 /** Confirmed sats from an Esplora `/address/:addr` body. Mempool outs are ignored. */
 export function confirmedSatsFromEsploraBody(body: unknown): number | null {
   if (!body || typeof body !== "object") return null
@@ -140,12 +193,12 @@ function reportedEsploraAddress(body: unknown): string | null {
   return typeof reported === "string" && reported.trim() ? reported : null
 }
 
-export async function fetchAddressConfirmedSats(
+async function fetchEsploraAddressBody(
   address: string,
   init?: { fetchFn?: typeof fetch; baseUrl?: string },
-): Promise<number> {
+): Promise<unknown> {
   const fetchFn = init?.fetchFn ?? fetch
-  const base = (init?.baseUrl ?? DEFAULT_ESPLORA_BASE).replace(/\/$/, "")
+  const base = resolveEsploraBaseUrl(init?.baseUrl)
   const lookup = canonicalBitcoinAddress(address)
   const response = await fetchFn(`${base}/address/${encodeURIComponent(lookup)}`, {
     signal: AbortSignal.timeout(12_000),
@@ -162,6 +215,24 @@ export async function fetchAddressConfirmedSats(
   if (reported == null || canonicalBitcoinAddress(reported) !== lookup) {
     throw new Error("Address lookup failed")
   }
+  return body
+}
+
+export async function fetchAddressUsed(
+  address: string,
+  init?: { fetchFn?: typeof fetch; baseUrl?: string },
+): Promise<boolean> {
+  const body = await fetchEsploraAddressBody(address, init)
+  const used = addressUsedFromEsploraBody(body)
+  if (used == null) throw new Error("Address lookup failed")
+  return used
+}
+
+export async function fetchAddressConfirmedSats(
+  address: string,
+  init?: { fetchFn?: typeof fetch; baseUrl?: string },
+): Promise<number> {
+  const body = await fetchEsploraAddressBody(address, init)
   const sats = confirmedSatsFromEsploraBody(body)
   if (sats == null) throw new Error("Address lookup failed")
   return sats
@@ -173,10 +244,13 @@ export async function fetchAddressChainMovements(
   init?: { fetchFn?: typeof fetch; baseUrl?: string },
 ): Promise<AddressChainMovement[]> {
   const fetchFn = init?.fetchFn ?? fetch
-  const base = (init?.baseUrl ?? DEFAULT_ESPLORA_BASE).replace(/\/$/, "")
+  const base = resolveEsploraBaseUrl(init?.baseUrl)
   const lookup = canonicalBitcoinAddress(address)
   const response = await fetchFn(`${base}/address/${encodeURIComponent(lookup)}/txs`, {
     signal: AbortSignal.timeout(12_000),
+    cache: "no-store",
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
   })
   if (!response.ok) {
     throw new Error("Address activity lookup failed")

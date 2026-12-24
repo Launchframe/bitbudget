@@ -4,6 +4,7 @@
  * the same send is not posted twice. Cleared on logout with wallet watches.
  */
 
+import { isValidBitcoinTxid } from "@/lib/esplora-address"
 import type { ChainActivityPurpose } from "@/lib/wallet-confirmed-sats"
 
 export const CHAIN_ACTIVITY_PURPOSE_STORAGE_KEY = "bitbudget-chain-activity-purpose"
@@ -75,11 +76,12 @@ export function setChainActivityPurpose(
   txid: string,
   entry: ChainActivityPurposeEntry,
 ): void {
-  if (!userId || !txid.trim()) return
+  const normalized = txid.trim()
+  if (!userId || !isValidBitcoinTxid(normalized)) return
   if (!isPurpose(entry.purpose)) return
   const next: PurposeMap = {
     ...getChainActivityPurposeSnapshot(userId),
-    [txid.trim()]: {
+    [normalized]: {
       purpose: entry.purpose,
       ...(typeof entry.transactionId === "string" && entry.transactionId
         ? { transactionId: entry.transactionId }
@@ -143,7 +145,7 @@ function parsePurposeMap(raw: string | null): PurposeMap {
   if (!purposes || typeof purposes !== "object") return EMPTY
   const out: PurposeMap = {}
   for (const [txid, value] of Object.entries(purposes as Record<string, unknown>)) {
-    if (!txid || typeof txid !== "string") continue
+    if (!txid || typeof txid !== "string" || !isValidBitcoinTxid(txid)) continue
     if (!value || typeof value !== "object") continue
     const purpose = (value as { purpose?: unknown }).purpose
     if (!isPurpose(purpose)) continue

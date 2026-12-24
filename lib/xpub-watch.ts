@@ -7,21 +7,31 @@
 import { HDKey } from "@scure/bip32"
 import { base58check } from "@scure/base"
 import { sha256 } from "@noble/hashes/sha2.js"
-import { NETWORK, p2sh, p2wpkh } from "@scure/btc-signer"
+import { NETWORK, p2pkh, p2sh, p2wpkh } from "@scure/btc-signer"
 import {
   fetchAddressChainMovements,
   fetchAddressConfirmedSats,
+  fetchAddressUsed,
   type AddressChainMovement,
 } from "@/lib/esplora-address"
 
-const b58check = base58check(sha256)
+/** Electrum / BIP44 gap: stop after this many consecutive unused addresses per branch. */
+export const XPUB_GAP_LIMIT = 20
 
-/** How many receive and change addresses to scan (Electrum-style gap). */
-export const XPUB_SCAN_LIMIT = 20
+/** @deprecated Use {@link XPUB_GAP_LIMIT}. Kept for tests that pin the gap window size. */
+export const XPUB_SCAN_LIMIT = XPUB_GAP_LIMIT
+
+/** Addresses per Esplora batch during a gap scan. */
+export const XPUB_SCAN_BATCH_SIZE = 10
+
+/** Hard cap on derived indexes per branch so a bad descriptor cannot loop forever. */
+export const XPUB_MAX_DERIVE_INDEX = 200
+
+const b58check = base58check(sha256)
 
 const XPUB_VERSION = new Uint8Array([0x04, 0x88, 0xb2, 0x1e])
 
-export type XpubScriptType = "p2wpkh" | "p2sh-p2wpkh"
+export type XpubScriptType = "p2wpkh" | "p2sh-p2wpkh" | "p2pkh"
 
 export interface ParsedAccountXpub {
   /** Normalized descriptor stored on the watch (original trimmed string). */
@@ -82,38 +92,57 @@ export function parseAccountXpub(value: string): ParsedAccountXpub {
   return { descriptor, scriptType }
 }
 
+function accountHdRoot(descriptor: string): HDKey {
+  const decoded = b58check.decode(descriptor.trim())
+  const asXpubBytes = new Uint8Array(decoded.length)
+  asXpubBytes.set(XPUB_VERSION)
+  asXpubBytes.set(decoded.slice(4), 4)
+  return HDKey.fromExtendedKey(b58check.encode(asXpubBytes))
+}
+
 function addressFromPubkey(publicKey: Uint8Array, scriptType: XpubScriptType): string {
   if (scriptType === "p2sh-p2wpkh") {
     const nested = p2sh(p2wpkh(publicKey, NETWORK), NETWORK)
     if (!nested.address) throw new Error("Could not derive address")
     return nested.address
   }
+  if (scriptType === "p2pkh") {
+    const legacy = p2pkh(publicKey, NETWORK)
+    if (!legacy.address) throw new Error("Could not derive address")
+    return legacy.address
+  }
   const native = p2wpkh(publicKey, NETWORK)
   if (!native.address) throw new Error("Could not derive address")
   return native.address
 }
 
+export function deriveWatchAddressAt(
+  descriptor: string,
+  branch: 0 | 1,
+  index: number,
+  scriptType: XpubScriptType,
+): string {
+  const root = accountHdRoot(descriptor)
+  const child = root.deriveChild(branch).deriveChild(index)
+  if (!child.publicKey) throw new Error("Could not derive address")
+  return addressFromPubkey(child.publicKey, scriptType)
+}
+
 /**
  * Derive receive (`m/0/i`) and change (`m/1/i`) addresses for an account xpub.
- * Indexes run `0..limit-1` on each branch.
+ * Indexes run `0..limit-1` on each branch (fixed window — for tests).
  */
 export function deriveWatchAddresses(
   descriptor: string,
-  limit: number = XPUB_SCAN_LIMIT,
+  limit: number = XPUB_GAP_LIMIT,
+  scriptType?: XpubScriptType,
 ): string[] {
   const parsed = parseAccountXpub(descriptor)
-  const decoded = b58check.decode(parsed.descriptor)
-  const asXpubBytes = new Uint8Array(decoded.length)
-  asXpubBytes.set(XPUB_VERSION)
-  asXpubBytes.set(decoded.slice(4), 4)
-  const root = HDKey.fromExtendedKey(b58check.encode(asXpubBytes))
+  const type = scriptType ?? parsed.scriptType
   const out: string[] = []
   for (const branch of [0, 1] as const) {
-    const branchKey = root.deriveChild(branch)
     for (let i = 0; i < limit; i++) {
-      const child = branchKey.deriveChild(i)
-      if (!child.publicKey) continue
-      out.push(addressFromPubkey(child.publicKey, parsed.scriptType))
+      out.push(deriveWatchAddressAt(descriptor, branch, i, type))
     }
   }
   return out
@@ -153,12 +182,120 @@ async function mapInBatches<T, R>(
   return out
 }
 
+export type XpubScanInit = {
+  fetchFn?: typeof fetch
+  baseUrl?: string
+  /** Override gap limit (default {@link XPUB_GAP_LIMIT}). */
+  gapLimit?: number
+  /** Override max index per branch (default {@link XPUB_MAX_DERIVE_INDEX}). */
+  maxIndex?: number
+  scriptType?: XpubScriptType
+}
+
+export interface GapScanResult {
+  addresses: string[]
+  anyUsed: boolean
+  scriptType: XpubScriptType
+}
+
+async function gapScanBranch(
+  descriptor: string,
+  branch: 0 | 1,
+  scriptType: XpubScriptType,
+  init: XpubScanInit,
+): Promise<{ addresses: string[]; anyUsed: boolean }> {
+  const gapLimit = init.gapLimit ?? XPUB_GAP_LIMIT
+  const maxIndex = init.maxIndex ?? XPUB_MAX_DERIVE_INDEX
+  const addresses: string[] = []
+  let consecutiveUnused = 0
+  let index = 0
+  let anyUsed = false
+
+  while (consecutiveUnused < gapLimit && index < maxIndex) {
+    const batchEnd = Math.min(index + XPUB_SCAN_BATCH_SIZE, maxIndex)
+    const batchAddresses: string[] = []
+    for (let i = index; i < batchEnd; i++) {
+      batchAddresses.push(deriveWatchAddressAt(descriptor, branch, i, scriptType))
+    }
+    const usedFlags = await mapInBatches(batchAddresses, 5, (address) =>
+      fetchAddressUsed(address, init),
+    )
+    let reachedGap = false
+    for (let j = 0; j < batchAddresses.length; j++) {
+      addresses.push(batchAddresses[j]!)
+      if (usedFlags[j]) {
+        anyUsed = true
+        consecutiveUnused = 0
+      } else {
+        consecutiveUnused++
+        if (consecutiveUnused >= gapLimit) {
+          reachedGap = true
+          break
+        }
+      }
+    }
+    if (reachedGap) break
+    index = batchEnd
+  }
+
+  return { addresses, anyUsed }
+}
+
+/** Gap-limit scan on receive and change for the given script type. */
+export async function gapScanWatchAddresses(
+  descriptor: string,
+  init?: XpubScanInit,
+): Promise<GapScanResult> {
+  const parsed = parseAccountXpub(descriptor)
+  const scriptType = init?.scriptType ?? parsed.scriptType
+  const combined: string[] = []
+  let anyUsed = false
+  for (const branch of [0, 1] as const) {
+    const part = await gapScanBranch(descriptor, branch, scriptType, init ?? {})
+    combined.push(...part.addresses)
+    if (part.anyUsed) anyUsed = true
+  }
+  return { addresses: combined, anyUsed, scriptType }
+}
+
+/**
+ * Discover addresses for an account xpub. Bare `xpub` keys probe legacy P2PKH when
+ * native segwit derivation shows no on-chain use.
+ */
+export async function discoverWatchAddresses(
+  descriptor: string,
+  init?: XpubScanInit,
+): Promise<GapScanResult> {
+  const trimmed = descriptor.trim()
+  const primary = await gapScanWatchAddresses(descriptor, init)
+  const prefix = trimmed.slice(0, 4).toLowerCase()
+  if (prefix !== "xpub" || primary.anyUsed) return primary
+
+  const legacy = await gapScanWatchAddresses(descriptor, {
+    ...init,
+    scriptType: "p2pkh",
+  })
+  if (legacy.anyUsed) return legacy
+  return primary
+}
+
+async function addressesForXpubFetch(
+  descriptor: string,
+  init?: XpubScanInit & { limit?: number },
+): Promise<string[]> {
+  if (init?.limit != null) {
+    return deriveWatchAddresses(descriptor, init.limit, init.scriptType)
+  }
+  const discovered = await discoverWatchAddresses(descriptor, init)
+  return discovered.addresses
+}
+
 /** Sum confirmed sats across derived receive and change addresses. */
 export async function fetchXpubConfirmedSats(
   descriptor: string,
-  init?: { fetchFn?: typeof fetch; baseUrl?: string; limit?: number },
+  init?: XpubScanInit & { limit?: number },
 ): Promise<number> {
-  const addresses = deriveWatchAddresses(descriptor, init?.limit ?? XPUB_SCAN_LIMIT)
+  const addresses = await addressesForXpubFetch(descriptor, init)
   const sats = await mapInBatches(addresses, 5, (address) =>
     fetchAddressConfirmedSats(address, init),
   )
@@ -168,9 +305,9 @@ export async function fetchXpubConfirmedSats(
 /** Recent confirmed movements across the scanned addresses, newest first. */
 export async function fetchXpubChainMovements(
   descriptor: string,
-  init?: { fetchFn?: typeof fetch; baseUrl?: string; limit?: number },
+  init?: XpubScanInit & { limit?: number },
 ): Promise<AddressChainMovement[]> {
-  const addresses = deriveWatchAddresses(descriptor, init?.limit ?? XPUB_SCAN_LIMIT)
+  const addresses = await addressesForXpubFetch(descriptor, init)
   const batches = await mapInBatches(addresses, 5, (address) =>
     fetchAddressChainMovements(address, init),
   )

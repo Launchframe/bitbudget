@@ -31,7 +31,12 @@ async function mockMempool(page: Page, satsByAddress: Record<string, number> = {
       contentType: "application/json",
       body: JSON.stringify({
         address,
-        chain_stats: { funded_txo_sum: funded, spent_txo_sum: 0 },
+        chain_stats: {
+          funded_txo_sum: funded,
+          spent_txo_sum: 0,
+          funded_txo_count: funded > 0 ? 1 : 0,
+          spent_txo_count: 0,
+        },
         mempool_stats: { funded_txo_sum: 0, spent_txo_sum: 0 },
       }),
     })

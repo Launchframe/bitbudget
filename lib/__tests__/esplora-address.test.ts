@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import {
+  addressUsedFromEsploraBody,
   addressWatchAmountLabel,
   addressWatchError,
   canonicalBitcoinAddress,
@@ -7,6 +8,8 @@ import {
   confirmedSatsFromEsploraBody,
   fetchAddressChainMovements,
   fetchAddressConfirmedSats,
+  isValidBitcoinTxid,
+  resolveEsploraBaseUrl,
 } from "@/lib/esplora-address"
 
 describe("addressWatchError", () => {
@@ -53,6 +56,31 @@ describe("addressWatchAmountLabel", () => {
     const read = { confirmedSats: 0, updatedAt: "2026-11-19T00:00:00.000Z" }
     expect(addressWatchAmountLabel(read, true, formatBalance)).toBe("0 sats")
     expect(addressWatchAmountLabel(read, false, formatBalance)).toBe("0 sats")
+  })
+})
+
+describe("isValidBitcoinTxid / resolveEsploraBaseUrl", () => {
+  it("validates txids and Esplora base URLs", () => {
+    expect(isValidBitcoinTxid("a".repeat(64))).toBe(true)
+    expect(isValidBitcoinTxid("__proto__")).toBe(false)
+    expect(resolveEsploraBaseUrl()).toContain("mempool.space")
+    expect(resolveEsploraBaseUrl("https://example.test/api")).toContain("example.test")
+    expect(() => resolveEsploraBaseUrl("https://evil.example/api")).toThrow(/not allowed/i)
+  })
+})
+
+describe("addressUsedFromEsploraBody", () => {
+  it("detects any prior chain activity", () => {
+    expect(
+      addressUsedFromEsploraBody({
+        chain_stats: { funded_txo_count: 0, spent_txo_count: 1 },
+      }),
+    ).toBe(true)
+    expect(
+      addressUsedFromEsploraBody({
+        chain_stats: { funded_txo_count: 0, spent_txo_count: 0 },
+      }),
+    ).toBe(false)
   })
 })
 

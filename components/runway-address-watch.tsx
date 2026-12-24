@@ -15,6 +15,7 @@ import {
 import {
   canMarkChainSendAsSpending,
   chainMovementCalendarDay,
+  chainSendBtcPriceUsd,
   spendAmountUsdFromSend,
 } from "@/lib/chain-spend"
 import {
@@ -71,7 +72,8 @@ async function loadChainMovements(watch: WalletWatch): Promise<AddressChainMovem
  */
 export function RunwayAddressWatch() {
   const { currentUserId, addTransaction, discretionaryEnvelopes, activeEnvelopes } = useApp()
-  const { currentPrice } = useBtcPrices()
+  const { currentPrice, getPriceOnDate } = useBtcPrices()
+  const todayIso = todayTransactionCalendarDay()
   const watches = useWalletWatches(currentUserId)
   const purposes = useSyncExternalStore(
     subscribeChainActivityPurpose,
@@ -218,21 +220,31 @@ export function RunwayAddressWatch() {
     )
   }
 
+  function btcPriceForSend(row: AddressChainMovement): number | null {
+    return chainSendBtcPriceUsd({
+      unixSeconds: row.time,
+      todayIso,
+      getPriceOnDate,
+      spotBtcPriceUsd: currentPrice,
+    })
+  }
+
   async function onMarkSpending(row: AddressChainMovement) {
     if (!currentUserId || markBusyTxid) return
     const purpose: ChainActivityPurpose = purposes[row.txid]?.purpose ?? "uncategorized"
+    const btcPriceUsd = btcPriceForSend(row)
     if (
       !canMarkChainSendAsSpending({
         netSats: row.netSats,
         purpose,
-        btcPriceUsd: currentPrice,
+        btcPriceUsd,
       })
     ) {
       return
     }
     const amount = spendAmountUsdFromSend({
       netSats: row.netSats,
-      btcPriceUsd: currentPrice,
+      btcPriceUsd,
     })
     if (amount == null) return
     const envelopeId =
@@ -247,7 +259,7 @@ export function RunwayAddressWatch() {
     setError(null)
     try {
       const ok = await addTransaction({
-        date: chainMovementCalendarDay(row.time, todayTransactionCalendarDay()),
+        date: chainMovementCalendarDay(row.time, todayIso),
         payee: "Bitcoin send",
         amount,
         type: "expense",
@@ -310,7 +322,7 @@ export function RunwayAddressWatch() {
                     canMarkChainSendAsSpending({
                       netSats: row.netSats,
                       purpose: purposes[row.txid]?.purpose ?? "uncategorized",
-                      btcPriceUsd: currentPrice,
+                      btcPriceUsd: btcPriceForSend(row),
                     })
                   }
                   onMarkSpending={(row) => void onMarkSpending(row)}
