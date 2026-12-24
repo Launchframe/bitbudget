@@ -393,11 +393,14 @@ export function runwayHeroDetail(input: {
   if (input.bitcoinUnset) {
     return "Add the bitcoin you have today so this number includes it."
   }
-  if (input.bitcoinUnpriced) {
-    return "Waiting on a bitcoin price"
-  }
+  // A missing spot price must not hide a real cash shortfall. Keep the months
+  // headline on "Waiting on a bitcoin price"; put today's cash sentence here.
+  // Sell / borrow / rollover stay closed (primary action) until a price exists.
   if (input.underFloor) {
     return `Your cash cushion is ${formatUsd(input.shortfallUsd)} short today.`
+  }
+  if (input.bitcoinUnpriced) {
+    return "Waiting on a bitcoin price"
   }
   const cashShort =
     Number.isFinite(input.projectedCashGapUsd) && input.projectedCashGapUsd > 0.5

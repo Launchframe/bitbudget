@@ -25,7 +25,11 @@ import {
 } from "@/lib/runway-refill"
 import { suggestedStressPercent } from "@/lib/runway-stress"
 import { useWalletWatches } from "@/lib/use-wallet-watch"
-import { runwayWalletSats, walletWatchInformsHoldings } from "@/lib/wallet-confirmed-sats"
+import {
+  exchangeSaleOverlapSats,
+  runwayWalletSats,
+  walletWatchInformsHoldings,
+} from "@/lib/wallet-confirmed-sats"
 import { todayTransactionCalendarDay } from "@/lib/transaction-dates"
 
 /** Serialized loan row from GET /api/runway/loans. */
@@ -110,6 +114,11 @@ export interface UseRunwayResult {
    * has never been read does not replace "type how much bitcoin you hold".
    */
   bitcoinFromWatches: boolean
+  /**
+   * Exchange-watch sats left out of the bitcoin total because a sale is still
+   * bitcoin on the way. Zero when nothing overlaps.
+   */
+  saleOverlapSats: number
   /**
    * Default stress percent suggested from historical bitcoin drawdowns. Seeds a
    * NEW plan only (see RunwaySetupDialog); never overwrites a saved plan's
@@ -299,6 +308,10 @@ export function useRunway(): UseRunwayResult {
     () => runwayWalletSats(watches, bitcoinOnTheWaySats),
     [watches, bitcoinOnTheWaySats],
   )
+  const saleOverlapSats = useMemo(
+    () => exchangeSaleOverlapSats(watches, bitcoinOnTheWaySats),
+    [watches, bitcoinOnTheWaySats],
+  )
   const bitcoinFromWatches = walletWatchInformsHoldings(watches)
 
   const compute = useCallback(
@@ -360,6 +373,7 @@ export function useRunway(): UseRunwayResult {
     walletSats,
     watchCount: watches.length,
     bitcoinFromWatches,
+    saleOverlapSats,
     btcPriceUsd,
     btcPriceOrNull,
     loans,

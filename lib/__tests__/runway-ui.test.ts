@@ -442,6 +442,19 @@ describe("runway glance copy", () => {
         projectedBitcoinGapUsd: Number.POSITIVE_INFINITY,
         ...buildup,
       }),
+    ).toBe("Your cash cushion is $25,000 short today.")
+    expect(
+      runwayHeroDetail({
+        holdingsEmpty: false,
+        cashUnset: false,
+        bitcoinUnset: false,
+        bitcoinUnpriced: true,
+        underFloor: false,
+        shortfallUsd: 0,
+        projectedCashGapUsd: 0,
+        projectedBitcoinGapUsd: Number.POSITIVE_INFINITY,
+        ...buildup,
+      }),
     ).toBe("Waiting on a bitcoin price")
     expect(
       runwayPrimaryAction({

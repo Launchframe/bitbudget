@@ -20,7 +20,7 @@ export async function primePrivacyKeyCache(page: Page, userId: string): Promise<
 
 /** Unlock PIN dialog when cache is missing but server has wrapped key. */
 export async function unlockPassphraseIfNeeded(page: Page): Promise<void> {
-  const pinInput = page.getByPlaceholder("Enter your passphrase")
+  const pinInput = page.getByPlaceholder(/passphrase/i)
 
   const visibleTarget = await waitForUnlockTarget(page, pinInput)
 

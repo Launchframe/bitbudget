@@ -43,17 +43,54 @@ export function sumConfirmedSats(watches: readonly { confirmedSats: number }[]):
  * on the way must pass 0 — a refreshed exchange balance is not reduced again.
  * A self-custody watch that already dropped the send is left as-is.
  */
+/**
+ * How many exchange-watch sats are left out because they are still bitcoin on
+ * the way to a sale. Zero once the sale is cash on the way (pass 0 for that
+ * argument) or when no exchange watch overlaps.
+ */
+export function exchangeSaleOverlapSats(
+  watches: readonly ConfirmedWatch[],
+  bitcoinOnTheWaySats: number,
+): number {
+  const exchange = sumConfirmedSats(watches.filter((watch) => watch.role === "exchange"))
+  const onTheWay = Number.isFinite(bitcoinOnTheWaySats)
+    ? Math.max(0, Math.round(bitcoinOnTheWaySats))
+    : 0
+  return Math.min(exchange, onTheWay)
+}
+
 export function runwayWalletSats(
   watches: readonly ConfirmedWatch[],
   bitcoinOnTheWaySats: number,
 ): number {
   const raw = sumConfirmedSats(watches)
-  const exchange = sumConfirmedSats(watches.filter((watch) => watch.role === "exchange"))
-  const onTheWay = Number.isFinite(bitcoinOnTheWaySats)
-    ? Math.max(0, Math.round(bitcoinOnTheWaySats))
-    : 0
-  const overlap = Math.min(exchange, onTheWay)
+  const overlap = exchangeSaleOverlapSats(watches, bitcoinOnTheWaySats)
   return Math.max(0, raw - overlap)
+}
+
+/** Plain-language line when exchange sats were left out for an open sale. */
+export function bitcoinWatchCaption(input: {
+  hasTypedOverride: boolean
+  watchCount: number
+  bitcoinFromWatches: boolean
+  bitcoinUnset: boolean
+  /** Sats removed from the watch total because a sale is still bitcoin on the way. */
+  saleOverlapSats?: number
+}): string {
+  if (input.hasTypedOverride) {
+    return input.watchCount > 0
+      ? "You typed this. Watched wallets are not included."
+      : "You typed this"
+  }
+  if (input.bitcoinFromWatches) {
+    const overlap = input.saleOverlapSats ?? 0
+    if (overlap > 0) {
+      return "From wallets you watch. Bitcoin still on the way to a sale is left out."
+    }
+    return "From wallets you watch"
+  }
+  if (input.bitcoinUnset) return "Tap to enter"
+  return "From your wallet"
 }
 
 /**
