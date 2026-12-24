@@ -347,6 +347,31 @@ export function showCashTotalField(input: {
 }
 
 /**
+ * Map plain-language what-if directions to stored scenario signs. Monthly
+ * negative frees living cost; one-time positive is money in. Amounts are
+ * treated as absolute so a typed minus does not flip the chosen direction.
+ */
+export function scenarioSignedDeltas(input: {
+  monthlyAmount: number
+  monthlyFrees: boolean
+  oneTimeAmount: number
+  oneTimeIn: boolean
+}): { monthlyDeltaUsd: number; oneTimeUsd: number } {
+  const monthlyAbs = Math.abs(
+    Number.isFinite(input.monthlyAmount) ? input.monthlyAmount : 0,
+  )
+  const oneTimeAbs = Math.abs(
+    Number.isFinite(input.oneTimeAmount) ? input.oneTimeAmount : 0,
+  )
+  // Zero stays +0 (not -0) so list copy and equality checks stay stable.
+  return {
+    monthlyDeltaUsd:
+      monthlyAbs === 0 ? 0 : input.monthlyFrees ? -monthlyAbs : monthlyAbs,
+    oneTimeUsd: oneTimeAbs === 0 ? 0 : input.oneTimeIn ? oneTimeAbs : -oneTimeAbs,
+  }
+}
+
+/**
  * Large first line. Months the money lasts, not the quit-date countdown.
  * An empty plan, or bitcoin that cannot be priced yet, must not show a
  * months figure that treats those sats as worth $0.
