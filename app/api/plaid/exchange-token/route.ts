@@ -3,7 +3,10 @@ import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { plaidClient } from "@/lib/plaid"
 import { activateReferral } from "@/lib/referral"
+import { plaidApiErrorMessage } from "@/lib/plaid-link-feedback"
 import { premiumForbiddenResponse, requirePremiumOrTrialOrReferralBankLinkPending } from "@/lib/subscription"
+import { snapshotFromPlaidAccount } from "@/lib/plaid-ledger"
+import { upsertPlaidAccountSnapshots } from "@/lib/plaid-account-sync"
 
 export async function POST(req: NextRequest) {
   const session = await auth()
@@ -50,29 +53,33 @@ export async function POST(req: NextRequest) {
       },
     })
 
-    for (const account of accountsResponse.data.accounts) {
-      await prisma.plaidAccount.create({
-        data: {
-          plaidItemId: plaidItem.id,
-          accountName: account.name,
-          mask: account.mask ?? null,
-          type: account.type,
-        },
-      })
-    }
+    const snapshots = accountsResponse.data.accounts
+      .map((account) => snapshotFromPlaidAccount(account))
+      .filter((snapshot) => snapshot != null)
+
+    await upsertPlaidAccountSnapshots(plaidItem.id, snapshots)
+
+    const accounts = snapshots.map((account) => ({
+      accountName: account.name,
+      mask: account.mask,
+      type: account.type,
+    }))
 
     const activation = await activateReferral(session.user.id)
     return NextResponse.json({
       success: true,
       itemId,
+      institutionName: institution?.name?.trim() || null,
+      accounts,
       referralActivated: activation.didActivate,
       referralTrialMonths: activation.refereeTrialMonths,
     })
   } catch (err) {
     console.error("Plaid exchange error:", err)
+    const message = plaidApiErrorMessage(err)
     return NextResponse.json(
-      { error: "Failed to exchange token" },
-      { status: 500 },
+      { error: message ?? "Failed to exchange token", message: message ?? undefined },
+      { status: message ? 400 : 500 },
     )
   }
 }

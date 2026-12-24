@@ -26,7 +26,7 @@ Edit `.env`:
 4. Configure `GMAIL_USER` / `GMAIL_APP_PASSWORD` for email sign-in, or use Nostr.
 
 ```bash
-docker compose up -d --build
+docker compose -f docker-compose.self-host.yml up -d --build
 ```
 
 By default, compose binds the app to **127.0.0.1:3000** on the host (reverse-proxy or VPN Serve friendly). For direct LAN access to `:3000`, set `APP_BIND_HOST=0.0.0.0` in `.env`.
@@ -126,7 +126,7 @@ A banner shows when you are offline or when transactions are waiting to sync.
 
 ```bash
 git pull
-docker compose up -d --build
+docker compose -f docker-compose.self-host.yml up -d --build
 ```
 
 Migrations run automatically on app container start (`prisma migrate deploy`).

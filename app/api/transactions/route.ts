@@ -3,9 +3,17 @@ import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { getBtcPriceForDate, usdToSats } from "@/lib/btc-price"
 import {
+  parseTransactionDateInput,
+  transactionCalendarDay,
+  transactionDateFromDb,
+} from "@/lib/transaction-dates"
+import {
   parseTransactionQueryCalendarDate,
   utcEndOfCalendarDay,
 } from "@/lib/transaction-query-dates"
+import { deleteTransactionForUser } from "@/lib/transaction-batch-delete-server"
+import { isShoppingManagedSource } from "@/lib/shopping-classification"
+import { suppressAllShoppingPostingsForUser } from "@/lib/shopping-posting-server"
 
 function parseTagsJson(raw: string): string[] {
   try {
@@ -30,12 +38,14 @@ function jsonTxnRow(t: {
   source: string
   excludeFromMainHistory: boolean
   fundingBatchId: string | null
+  fundingBatch?: { periodKey: string; kind: string } | null
+  shoppingPostingId?: string | null
   createdAt: Date
   updatedAt: Date
 }) {
   return {
     id: t.id,
-    date: t.date.toISOString().split("T")[0],
+    date: transactionDateFromDb(t.date),
     payee: t.payee,
     amount: t.amount,
     type: t.type,
@@ -47,6 +57,9 @@ function jsonTxnRow(t: {
     source: t.source,
     excludeFromMainHistory: t.excludeFromMainHistory,
     fundingBatchId: t.fundingBatchId,
+    fundingBatchPeriodKey: t.fundingBatch?.periodKey ?? null,
+    fundingBatchKind: t.fundingBatch?.kind ?? null,
+    shoppingPostingId: t.shoppingPostingId ?? null,
     createdAt: t.createdAt.toISOString(),
     updatedAt: t.updatedAt.toISOString(),
   }
@@ -98,6 +111,7 @@ export async function GET(req: NextRequest) {
   const transactions = await prisma.transaction.findMany({
     where,
     orderBy: [{ date: "desc" }, { createdAt: "desc" }],
+    include: { fundingBatch: { select: { periodKey: true, kind: true } } },
   })
 
   const formatted = transactions.map(jsonTxnRow)
@@ -112,7 +126,14 @@ export async function POST(req: NextRequest) {
   }
 
   const body = await req.json()
-  const { date, payee, amount, type, envelopeId, tags, notes } = body
+  const { date, payee, amount, type, envelopeId, tags, notes, source } = body
+
+  if (isShoppingManagedSource(source)) {
+    return NextResponse.json(
+      { error: "Shared shopping entries are added from your shopping list, not here." },
+      { status: 400 },
+    )
+  }
 
   if (!date || payee == null || amount == null || !type || !envelopeId) {
     return NextResponse.json({ error: "Missing required fields" }, { status: 400 })
@@ -140,11 +161,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Envelope not found" }, { status: 404 })
   }
 
-  const txnDate = new Date(date)
-  if (Number.isNaN(txnDate.getTime())) {
+  const txnDate = parseTransactionDateInput(String(date))
+  if (!txnDate) {
     return NextResponse.json({ error: "Invalid date" }, { status: 400 })
   }
-  const dateStr = txnDate.toISOString().split("T")[0]
+  const dateStr = transactionCalendarDay(String(date))
   const btcPrice = await getBtcPriceForDate(dateStr)
   const absAmount = Math.abs(amountNum)
 
@@ -185,6 +206,15 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ error: "Transaction not found" }, { status: 404 })
   }
 
+  if (existing.shoppingPostingId || isShoppingManagedSource(existing.source)) {
+    if (date !== undefined || amount !== undefined || type !== undefined || body.source !== undefined || payee !== undefined) {
+      return NextResponse.json(
+        { error: "Shared shopping entries can only be changed from your shopping list." },
+        { status: 400 },
+      )
+    }
+  }
+
   if (envelopeId !== undefined) {
     if (typeof envelopeId !== "string" || envelopeId.trim() === "") {
       return NextResponse.json({ error: "Invalid envelopeId" }, { status: 400 })
@@ -199,11 +229,8 @@ export async function PUT(req: NextRequest) {
     }
   }
 
-  if (date !== undefined) {
-    const d = new Date(date)
-    if (Number.isNaN(d.getTime())) {
-      return NextResponse.json({ error: "Invalid date" }, { status: 400 })
-    }
+  if (date !== undefined && parseTransactionDateInput(String(date)) == null) {
+    return NextResponse.json({ error: "Invalid date" }, { status: 400 })
   }
   if (amount !== undefined) {
     const n = typeof amount === "number" ? amount : Number(amount)
@@ -225,13 +252,16 @@ export async function PUT(req: NextRequest) {
     }
   }
 
-  const newDate = date !== undefined ? new Date(date) : existing.date
+  const newDate =
+    date !== undefined ? parseTransactionDateInput(String(date))! : existing.date
   const newAmount =
     amount !== undefined ? Math.abs(typeof amount === "number" ? amount : Number(amount)) : existing.amount
 
   let satsAmount: number | null = existing.satsAmount
   if (date !== undefined || amount !== undefined) {
-    const dateStr = newDate.toISOString().split("T")[0]
+    const dateStr = transactionCalendarDay(
+      date !== undefined ? String(date) : transactionDateFromDb(existing.date),
+    )
     const btcPrice = await getBtcPriceForDate(dateStr)
     satsAmount = btcPrice ? usdToSats(newAmount, btcPrice) : null
   }
@@ -264,6 +294,7 @@ export async function DELETE(req: NextRequest) {
   const all = searchParams.get("all")
 
   if (all === "true") {
+    await suppressAllShoppingPostingsForUser(session.user.id)
     const { count } = await prisma.transaction.deleteMany({
       where: { userId: session.user.id },
     })
@@ -281,6 +312,10 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: "Transaction not found" }, { status: 404 })
   }
 
-  await prisma.transaction.delete({ where: { id } })
-  return NextResponse.json({ success: true })
+  const deletedIds = await deleteTransactionForUser(session.user.id, id)
+  if (!deletedIds) {
+    return NextResponse.json({ error: "Transaction not found" }, { status: 404 })
+  }
+
+  return NextResponse.json({ success: true, deletedIds })
 }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { fetchOpenAiChatCompletion } from "@/lib/openai-chat"
 import { verifyTwilioWebhookSignature } from "@/lib/twilio-webhook-verify"
 
 /**
@@ -59,28 +60,19 @@ async function parseSmsTransaction(
   if (!OPENAI_API_KEY) return null
 
   try {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${OPENAI_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: "gpt-4o-mini",
-        messages: [
-          {
-            role: "system",
-            content:
-              "Extract transaction details from a bank SMS alert. Respond ONLY with valid JSON.",
-          },
-          {
-            role: "user",
-            content: `Extract from this bank SMS alert: "${smsBody}"\n\nReturn JSON: {"payee":"<string>","amount":<number>,"date":"<YYYY-MM-DD>"}`,
-          },
-        ],
-        max_tokens: 100,
-        temperature: 0,
-      }),
+    const res = await fetchOpenAiChatCompletion(OPENAI_API_KEY, {
+      messages: [
+        {
+          role: "system",
+          content:
+            "Extract transaction details from a bank SMS alert. Respond ONLY with valid JSON.",
+        },
+        {
+          role: "user",
+          content: `Extract from this bank SMS alert: "${smsBody}"\n\nReturn JSON: {"payee":"<string>","amount":<number>,"date":"<YYYY-MM-DD>"}`,
+        },
+      ],
+      maxCompletionTokens: 100,
     })
 
     if (!res.ok) return null

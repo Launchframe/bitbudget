@@ -35,8 +35,8 @@ export default function PrivacyPolicyPage() {
     <main className="min-h-screen bg-background text-foreground">
       <header className="sticky top-0 z-50 border-b border-[#1F1F1F] bg-background/80 backdrop-blur-[120px]">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
-          <Link href="/welcome" aria-label="BitBudget home">
-            <BitbudgetLogo variant="vanilla" />
+          <Link href="/landing" aria-label="BitBudget home">
+            <BitbudgetLogo />
           </Link>
           <Link
             href="/auth"
@@ -117,6 +117,9 @@ export default function PrivacyPolicyPage() {
             <p>
               We do not sell your personal information or budgeting data. We do not use ad-tech or cross-site
               tracking. Vercel Analytics is used only for basic aggregate usage and performance telemetry.
+              When errors occur, we may send scrubbed error metadata (route, error type, stack trace) to Sentry
+              so we can fix production issues. We do not send budgeting transaction details, payee names, notes,
+              or encryption keys to Sentry.
             </p>
           </PolicySection>
 

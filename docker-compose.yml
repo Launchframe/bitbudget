@@ -1,51 +1,56 @@
-# BitBudget self-host stack — see docs/self-hosting.md (VPN access, cron, offline/PWA).
+# Local development database (optional Docker) and optional full-stack profile.
 #
-# Quick start:
-#   cp .env.docker.example .env
-#   Edit .env (AUTH_SECRET, URLs for how you reach the server)
-#   docker compose up -d --build
+# Recommended on older Macs (no Docker Desktop): native Postgres — see docs/local-development.md
+# Recommended on newer Macs: Postgres in Docker, app on the host
+#
+#   pnpm setup:dev
+#   pnpm dev
+#
+# Optional full stack in Docker (profile `app`, requires Docker):
+#   docker compose --profile app up --build
 
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:16
+    container_name: bitbudget-db
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-bitbudget}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.docker.example)}
-      POSTGRES_DB: ${POSTGRES_DB:-bitbudget}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: bitbudget_dev
+    # Bind localhost only — known local-dev credentials must not be reachable on LAN.
+    ports:
+      - "127.0.0.1:${BITBUDGET_DB_PORT:-5432}:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - bitbudget_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-bitbudget} -d ${POSTGRES_DB:-bitbudget}"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d bitbudget_dev"]
       interval: 5s
       timeout: 5s
-      retries: 10
-    # LAN-only: do not publish 5432 unless you intend remote DB admin.
-    # ports:
-    #   - "5432:5432"
+      retries: 12
+      start_period: 10s
 
   app:
-    build: .
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: bitbudget-app
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:${BITBUDGET_APP_PORT:-3000}:3000"
+    env_file:
+      - .env.local
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/bitbudget_dev
+      DATABASE_URL_UNPOOLED: postgresql://postgres:postgres@db:5432/bitbudget_dev
+      AUTH_TRUST_HOST: "true"
+      AUTH_URL: http://localhost:${BITBUDGET_APP_PORT:-3000}
+      NEXTAUTH_URL: http://localhost:${BITBUDGET_APP_PORT:-3000}
+      NEXT_PUBLIC_APP_URL: http://localhost:${BITBUDGET_APP_PORT:-3000}
     depends_on:
       db:
         condition: service_healthy
-    env_file: .env
-    environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-bitbudget}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-bitbudget}
-      DATABASE_URL_UNPOOLED: postgresql://${POSTGRES_USER:-bitbudget}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-bitbudget}
-      NODE_ENV: production
-      AUTH_TRUST_HOST: "true"
-    ports:
-      # Default: loopback only — pair with Tailscale Serve, Caddy, or nginx on the same host.
-      # LAN/VPN direct access: set APP_BIND_HOST=0.0.0.0 in .env
-      - "${APP_BIND_HOST:-127.0.0.1}:3000:3000"
-    healthcheck:
-      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 60s
 
 volumes:
-  pgdata:
+  bitbudget_pgdata:
