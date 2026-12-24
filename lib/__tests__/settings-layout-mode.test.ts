@@ -73,4 +73,19 @@ describe("settings-layout-mode", () => {
     setSettingsLayoutMode("stack")
     expect(listener).toHaveBeenCalledTimes(1)
   })
+
+  it("falls back to grid when localStorage throws", () => {
+    const storage = createMemoryStorage()
+    const insecure = () => {
+      throw new DOMException("The operation is insecure.", "SecurityError")
+    }
+    vi.spyOn(storage, "getItem").mockImplementation(insecure)
+    vi.spyOn(storage, "setItem").mockImplementation(insecure)
+    vi.stubGlobal("localStorage", storage)
+    expect(getSettingsLayoutMode()).toBe("grid")
+    const listener = vi.fn()
+    subscribeSettingsLayoutMode(listener)
+    setSettingsLayoutMode("stack")
+    expect(listener).not.toHaveBeenCalled()
+  })
 })

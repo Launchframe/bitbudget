@@ -6,14 +6,22 @@ const MODE_EVENT = "bitbudget-settings-layout-mode-change"
 
 export function getSettingsLayoutMode(): SettingsLayoutMode {
   if (typeof window === "undefined") return "grid"
-  const raw = localStorage.getItem(SETTINGS_LAYOUT_MODE_KEY)
-  return raw === "stack" ? "stack" : "grid"
+  try {
+    const raw = localStorage.getItem(SETTINGS_LAYOUT_MODE_KEY)
+    return raw === "stack" ? "stack" : "grid"
+  } catch {
+    return "grid"
+  }
 }
 
 export function setSettingsLayoutMode(mode: SettingsLayoutMode): void {
   if (typeof window === "undefined") return
-  localStorage.setItem(SETTINGS_LAYOUT_MODE_KEY, mode)
-  window.dispatchEvent(new Event(MODE_EVENT))
+  try {
+    localStorage.setItem(SETTINGS_LAYOUT_MODE_KEY, mode)
+    window.dispatchEvent(new Event(MODE_EVENT))
+  } catch {
+    /* ignore */
+  }
 }
 
 export function subscribeSettingsLayoutMode(onChange: () => void): () => void {
