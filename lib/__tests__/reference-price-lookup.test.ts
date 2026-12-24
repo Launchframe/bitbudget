@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { priceOnDateFromHistory } from "@/lib/reference-price-lookup"
 
 const history = [
@@ -33,8 +33,23 @@ describe("priceOnDateFromHistory", () => {
     ).toBe(10)
   })
 
-  it("empty history falls back to currentPrice", () => {
-    expect(priceOnDateFromHistory("2026-09-01", {}, [], 42, { allowBeforeFirst: false })).toBe(42)
-    expect(priceOnDateFromHistory("2026-09-01", {}, [], null, { allowBeforeFirst: false })).toBe(0)
+  it("BTC: empty history falls back to currentPrice", () => {
+    expect(priceOnDateFromHistory("2026-09-01", {}, [], 42, { allowBeforeFirst: true })).toBe(42)
+    expect(priceOnDateFromHistory("2026-09-01", {}, [], null, { allowBeforeFirst: true })).toBe(0)
+  })
+
+  it("XBT: empty history uses currentPrice only for today UTC", () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-09-01T18:00:00.000Z"))
+    expect(
+      priceOnDateFromHistory("2026-09-01", {}, [], 42, { allowBeforeFirst: false }),
+    ).toBe(42)
+    expect(
+      priceOnDateFromHistory("2026-08-20", {}, [], 42, { allowBeforeFirst: false }),
+    ).toBe(0)
+    expect(
+      priceOnDateFromHistory("2026-09-01", {}, [], null, { allowBeforeFirst: false }),
+    ).toBe(0)
+    vi.useRealTimers()
   })
 })
