@@ -1,157 +1,170 @@
 import type { Metadata } from "next"
 import Link from "next/link"
-import { Database, LockKeyhole, Mail, ShieldCheck } from "lucide-react"
+import { Cookie, Database, Globe, LockKeyhole, Mail, ShieldCheck } from "lucide-react"
 import { BitbudgetLogo } from "@/components/bitbudget-logo"
+import {
+  PRIVACY_BROWSER_STORAGE,
+  PRIVACY_COOKIES,
+  PRIVACY_COMMUNICATIONS,
+  PRIVACY_ENCRYPTED_AT_REST,
+  PRIVACY_NETWORK_CALLS,
+  PRIVACY_NOT_ENCRYPTED_FROM_SERVER_VIEW,
+  PRIVACY_POLICY_INTRO,
+  PRIVACY_POLICY_LAST_UPDATED,
+  PRIVACY_USAGE,
+  PRIVACY_YOUR_CHOICES,
+} from "@/lib/privacy-policy-content"
 
 export const metadata: Metadata = {
   title: "Privacy Policy | BitBudget",
   description:
-    "Learn what BitBudget encrypts, what service data we store, and how we use contact information to provide and improve the service.",
+    "What BitBudget encrypts, stores, sends to third parties, and keeps in your browser — written to match the open-source app behavior.",
 }
-
-const encryptedItems = [
-  "Transaction payee names and transaction notes are encrypted before storage.",
-  "Recurring transaction payee names and notes are encrypted before storage.",
-  "Backend-created transaction payee names and notes from connected services are encrypted with your public key so only your client can decrypt them.",
-  "Your privacy key is stored on our servers only as a wrapped encrypted blob. For password or PIN users, the wrapping key is derived client-side. For Nostr users, browser extension encryption is used where available.",
-]
-
-const serviceDataItems = [
-  "Account identity data such as email address, Nostr public key, OAuth provider identifiers, profile name, and profile image.",
-  "Budget structure and settings such as monthly income, pay cadence, envelope names, envelope colors, icons, tags, archive state, display preferences, subscription tier, onboarding state, and reminder settings.",
-  "Transaction metadata such as amount, date, type, envelope assignment, tags, source, created and updated timestamps, recurring rule cadence, and optional Bitcoin/sats opportunity-cost fields when enabled.",
-  "Integration data needed to operate optional features, including Plaid item/account metadata and access tokens, connected email account tokens, receipt inbox tokens, push notification subscriptions, and imported transaction IDs used for deduplication.",
-  "Operational records such as sessions, email sign-in codes, referral records, survey responses, admin audit logs, and cached BTC price data.",
-]
-
-const usageItems = [
-  "Provide the budgeting app, authentication, sync, reminders, referrals, optional integrations, support, and account administration.",
-  "Protect the service from abuse, debug production issues, and maintain security and reliability.",
-  "Improve BitBudget using privacy-preserving, aggregate analytics. We do not use ad-tech, cross-site tracking, or sell budgeting data.",
-]
 
 export default function PrivacyPolicyPage() {
   return (
     <main className="min-h-screen bg-background text-foreground">
       <header className="sticky top-0 z-50 border-b border-[#1F1F1F] bg-background/80 backdrop-blur-[120px]">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
+        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4 sm:px-6">
           <Link href="/landing" aria-label="BitBudget home">
             <BitbudgetLogo />
           </Link>
-          <Link
-            href="/auth"
-            className="rounded-xl bg-[#F7931A] px-5 py-2 text-sm font-semibold text-[#0D0D0D] transition-colors hover:bg-[#F7931A]/90"
-          >
-            Sign in
-          </Link>
+          <div className="flex items-center gap-3">
+            <Link
+              href="/landing"
+              className="hidden text-sm text-muted-foreground transition-colors hover:text-foreground sm:inline"
+            >
+              Back to home
+            </Link>
+            <Link
+              href="/auth"
+              className="rounded-xl bg-[#F7931A] px-4 py-2 text-sm font-semibold text-[#0D0D0D] transition-colors hover:bg-[#F7931A]/90 sm:px-5"
+            >
+              Sign in
+            </Link>
+          </div>
         </div>
       </header>
 
-      <section className="mx-auto max-w-5xl px-6 pb-20 pt-16 md:pb-28 md:pt-24">
-        <div className="mb-10 inline-flex items-center gap-2 rounded-full border border-[#22C55E]/20 bg-[#22C55E]/10 px-4 py-1.5 text-xs font-medium text-[#22C55E]">
+      <section className="mx-auto max-w-5xl px-4 pb-20 pt-12 sm:px-6 md:pb-28 md:pt-20">
+        <div className="mb-8 inline-flex items-center gap-2 rounded-full border border-[#22C55E]/20 bg-[#22C55E]/10 px-4 py-1.5 text-xs font-medium text-[#22C55E]">
           <ShieldCheck className="h-3.5 w-3.5" />
-          Privacy-first by design
+          Matches what the code does
         </div>
 
         <div className="max-w-3xl">
-          <p className="mb-4 text-sm text-muted-foreground">Last updated: April 27, 2026</p>
-          <h1 className="mb-6 text-4xl font-bold leading-tight tracking-tight md:text-6xl">
-            BitBudget Privacy Policy
+          <p className="mb-3 text-sm text-muted-foreground">Last updated: {PRIVACY_POLICY_LAST_UPDATED}</p>
+          <h1 className="mb-5 text-3xl font-bold leading-tight tracking-tight sm:text-4xl md:text-5xl">
+            BitBudget privacy policy
           </h1>
-          <p className="text-lg leading-relaxed text-muted-foreground md:text-xl">
-            BitBudget is built so your most sensitive budgeting details stay yours. This policy explains what
-            we encrypt before storage, what service data we still need to store, and how we use information to
-            provide and improve BitBudget.
-          </p>
+          <p className="text-base leading-relaxed text-muted-foreground md:text-lg">{PRIVACY_POLICY_INTRO}</p>
         </div>
 
-        <div className="mt-12 grid gap-6 md:grid-cols-3">
+        <div className="mt-10 grid gap-4 sm:grid-cols-2 md:mt-12 md:grid-cols-4 md:gap-5">
           <SummaryCard
-            icon={<LockKeyhole className="h-6 w-6 text-[#22C55E]" />}
-            title="Encrypted details"
-            description="Payees and notes are stored as ciphertext that BitBudget cannot read."
+            icon={<LockKeyhole className="h-5 w-5 text-[#22C55E]" />}
+            title="Encrypted text"
+            description="Payees, notes, shopping payloads, and journal bodies are ciphertext on our servers."
           />
           <SummaryCard
-            icon={<Database className="h-6 w-6 text-[#3B82F6]" />}
-            title="Service metadata"
-            description="Amounts, dates, envelopes, settings, and integration records remain visible to run the app."
+            icon={<Database className="h-5 w-5 text-[#3B82F6]" />}
+            title="Visible metadata"
+            description="Amounts, dates, envelopes, and settings stay readable so the app can sync and report."
           />
           <SummaryCard
-            icon={<Mail className="h-6 w-6 text-[#F7931A]" />}
-            title="Optional feedback"
-            description="We may contact you for product feedback, and you can opt out at any time."
+            icon={<Cookie className="h-5 w-5 text-[#F7931A]" />}
+            title="Cookies & storage"
+            description="Session cookies plus local drafts and optional key cache — listed in detail below."
+          />
+          <SummaryCard
+            icon={<Globe className="h-5 w-5 text-[#8B5CF6]" />}
+            title="Network calls"
+            description="First-party API by default; third parties only for auth, prices, Plaid, capture, or errors."
           />
         </div>
 
-        <div className="mt-14 space-y-8">
-          <PolicySection title="What is encrypted before storage">
+        <div className="mt-12 space-y-6 md:space-y-8">
+          <PolicySection title="Encrypted before we store it">
+            <p>Your browser encrypts sensitive text with keys derived from your passphrase, PIN, or Nostr setup:</p>
+            <PolicyList items={PRIVACY_ENCRYPTED_AT_REST} />
             <p>
-              BitBudget uses client-side and public-key encryption for sensitive transaction text. We store
-              ciphertext for the following data at rest:
-            </p>
-            <PolicyList items={encryptedItems} />
-            <p>
-              We do not store your raw Nostr secret key. If you use a Nostr browser extension, signing and NIP-04
-              encryption happen through the extension. If you use the nsec fallback, the key is encrypted locally
-              before it is saved in browser storage.
+              Nostr browser extensions handle signing and NIP-04 wrapping where available. If you paste an nsec, it is
+              encrypted locally before being saved in browser storage.
             </p>
           </PolicySection>
 
-          <PolicySection title="What is not end-to-end encrypted">
+          <PolicySection title="Stored but not hidden from BitBudget servers">
             <p>
-              Some data must remain available to BitBudget servers so the app can authenticate you, sync your
-              budget, run integrations, and render summaries. This data is protected by our application,
-              database, and hosting security controls, but it is not encrypted in a way that prevents BitBudget
-              servers from reading it:
+              We protect this data with application, database, and hosting controls, but our servers can read it to
+              authenticate you, sync your budget, run optional integrations, and render summaries:
             </p>
-            <PolicyList items={serviceDataItems} />
+            <PolicyList items={PRIVACY_NOT_ENCRYPTED_FROM_SERVER_VIEW} />
+          </PolicySection>
+
+          <PolicySection title="Your browser: local storage and service worker">
+            <PolicyList items={PRIVACY_BROWSER_STORAGE} />
+          </PolicySection>
+
+          <PolicySection title="Cookies">
+            <PolicyList items={PRIVACY_COOKIES} />
+          </PolicySection>
+
+          <PolicySection title="Network requests and third parties">
             <p>
-              Low-friction capture features may also store non-encrypted processing metadata, such as confidence
-              scores, suggested envelope IDs, and limited raw integration context. Examples include Plaid category
-              metadata or a short receipt/email snippet used to help you review a pending transaction.
+              The app is designed to talk to our origin first. The following are the main external calls and scripts
+              we found in the codebase:
+            </p>
+            <PolicyList items={PRIVACY_NETWORK_CALLS} />
+            <p className="rounded-xl border border-[#F7931A]/30 bg-[#F7931A]/5 px-4 py-3 text-sm text-foreground">
+              <strong className="font-semibold">Audit note:</strong> We do not embed Google Analytics, Meta Pixel,
+              Hotjar, or other cross-site ad trackers. If your browser or a network inspector shows unexpected calls
+              while using BitBudget, please report them — that would be a bug.
             </p>
           </PolicySection>
 
-          <PolicySection title="How we use data">
-            <PolicyList items={usageItems} />
-            <p>
-              We do not sell your personal information or budgeting data. We do not use ad-tech or cross-site
-              tracking. Vercel Analytics is used only for basic aggregate usage and performance telemetry.
-              When errors occur, we may send scrubbed error metadata (route, error type, stack trace) to Sentry
-              so we can fix production issues. We do not send budgeting transaction details, payee names, notes,
-              or encryption keys to Sentry.
-            </p>
+          <PolicySection title="How we use information">
+            <PolicyList items={PRIVACY_USAGE} />
           </PolicySection>
 
-          <PolicySection title="Feedback and product communications">
-            <p>
-              We may reach out by email or Nostr to ask for feedback, understand how BitBudget is working for
-              you, announce important service changes, or help with support. You can opt out of non-essential
-              feedback or product outreach at any time by replying to the message or using any unsubscribe or
-              opt-out instructions we provide.
-            </p>
-            <p>
-              We may still send transactional or security-related messages when needed to provide the service,
-              such as sign-in codes, account notices, or important security updates.
-            </p>
-          </PolicySection>
-
-          <PolicySection title="Third-party services">
-            <p>
-              BitBudget relies on service providers for hosting, authentication, email delivery, optional
-              financial account connectivity, optional email scanning, push notifications, and aggregate
-              analytics. These providers may process the data needed to perform their services for BitBudget.
-            </p>
+          <PolicySection title="Email, Nostr, and feedback">
+            <PolicyList items={PRIVACY_COMMUNICATIONS} />
           </PolicySection>
 
           <PolicySection title="Your choices">
+            <PolicyList items={PRIVACY_YOUR_CHOICES} />
+          </PolicySection>
+
+          <PolicySection title="Open source">
             <p>
-              You control whether to use optional features such as Plaid connections, connected email scanning,
-              receipt forwarding, reminders, push notifications, referrals, surveys, and opportunity-cost
-              tracking. You can sign out to clear local session data, and you can contact us if you need help
-              with account data or feedback opt-outs.
+              BitBudget is{" "}
+              <a
+                href="https://github.com/Launchframe/bitbudget"
+                className="text-foreground underline decoration-[#F7931A]/50 underline-offset-2 hover:decoration-[#F7931A]"
+                rel="noopener noreferrer"
+              >
+                MIT-licensed on GitHub
+              </a>
+              . You can verify encryption, network calls, and storage behavior in the source if you self-host or review
+              our deployment.
             </p>
           </PolicySection>
+        </div>
+
+        <div className="mt-12 flex flex-col items-center gap-4 rounded-2xl border border-[#1F1F1F] bg-[#0D0D0D] p-8 text-center">
+          <Mail className="h-8 w-8 text-[#F7931A]" aria-hidden />
+          <p className="max-w-lg text-sm leading-relaxed text-muted-foreground">
+            Questions about this policy or your data? Reach out through the support contact on{" "}
+            <a href="https://bitbudget.io" className="text-foreground underline underline-offset-2">
+              bitbudget.io
+            </a>
+            .
+          </p>
+          <Link
+            href="/auth"
+            className="inline-flex rounded-xl bg-[#F7931A] px-6 py-3 text-sm font-semibold text-[#0D0D0D] hover:bg-[#F7931A]/90"
+          >
+            Sign in to BitBudget
+          </Link>
         </div>
       </section>
     </main>
@@ -168,9 +181,9 @@ function SummaryCard({
   description: string
 }) {
   return (
-    <div className="rounded-2xl border border-[#1F1F1F] bg-[#0D0D0D] p-6">
-      <div className="mb-4 w-fit rounded-xl bg-[#1A1A1A] p-3">{icon}</div>
-      <h3 className="mb-2 text-lg font-semibold">{title}</h3>
+    <div className="rounded-2xl border border-[#1F1F1F] bg-[#0D0D0D] p-5 md:p-6">
+      <div className="mb-3 w-fit rounded-xl bg-[#1A1A1A] p-2.5">{icon}</div>
+      <h3 className="mb-1.5 text-base font-semibold">{title}</h3>
       <p className="text-sm leading-relaxed text-muted-foreground">{description}</p>
     </div>
   )
@@ -184,19 +197,19 @@ function PolicySection({
   children: React.ReactNode
 }) {
   return (
-    <section className="rounded-3xl border border-[#1F1F1F] bg-[#0D0D0D] p-6 md:p-8">
-      <h2 className="mb-4 text-2xl font-bold">{title}</h2>
-      <div className="space-y-4 leading-relaxed text-muted-foreground">{children}</div>
+    <section className="rounded-3xl border border-[#1F1F1F] bg-[#0D0D0D] p-5 sm:p-6 md:p-8">
+      <h2 className="mb-4 text-xl font-bold sm:text-2xl">{title}</h2>
+      <div className="space-y-4 text-sm leading-relaxed text-muted-foreground sm:text-base">{children}</div>
     </section>
   )
 }
 
-function PolicyList({ items }: { items: string[] }) {
+function PolicyList({ items }: { items: readonly string[] }) {
   return (
     <ul className="space-y-3">
       {items.map((item) => (
         <li key={item} className="flex gap-3">
-          <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#F7931A]" aria-hidden />
+          <span className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#F7931A]" aria-hidden />
           <span>{item}</span>
         </li>
       ))}

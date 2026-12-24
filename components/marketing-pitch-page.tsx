@@ -4,6 +4,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { BitbudgetLogo } from "@/components/bitbudget-logo"
 import {
+  MARKETING_BETA_BADGE,
   MARKETING_CTA_BUTTON_LABEL,
   MARKETING_ENCRYPTED_PAYEES_NOTES,
   MARKETING_ENVELOPE_BUDGETING,
@@ -36,18 +37,26 @@ export function MarketingPitchPage({ variant }: { variant: MarketingPitchVariant
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header className="fixed top-0 left-0 right-0 z-50 flex items-center justify-between bg-background/80 px-6 py-4 backdrop-blur-[120px]">
+      <header className="fixed top-0 left-0 right-0 z-50 flex items-center justify-between border-b border-transparent bg-background/80 px-4 py-3 backdrop-blur-[120px] sm:px-6 sm:py-4">
         <BitbudgetLogo variant={logoVariant} />
-        <button
-          type="button"
-          onClick={handleGetStarted}
-          className="rounded-xl bg-[#F7931A] px-5 py-2 text-sm font-semibold text-[#0D0D0D] transition-colors hover:bg-[#F7931A]/90"
-        >
-          {MARKETING_HEADER_GET_STARTED}
-        </button>
+        <div className="flex items-center gap-2 sm:gap-3">
+          <Link
+            href="/privacy"
+            className="hidden text-sm text-muted-foreground transition-colors hover:text-foreground md:inline"
+          >
+            Privacy
+          </Link>
+          <button
+            type="button"
+            onClick={handleGetStarted}
+            className="rounded-xl bg-[#F7931A] px-4 py-2 text-sm font-semibold text-[#0D0D0D] transition-colors hover:bg-[#F7931A]/90 sm:px-5"
+          >
+            {MARKETING_HEADER_GET_STARTED}
+          </button>
+        </div>
       </header>
 
-      <section className="mx-auto flex max-w-4xl flex-col items-center justify-center px-6 pt-32 pb-20 text-center md:pt-44 md:pb-28">
+      <section className="mx-auto flex max-w-4xl flex-col items-center justify-center px-4 pb-16 pt-28 text-center sm:px-6 sm:pb-20 sm:pt-32 md:pt-40 md:pb-28">
         {config.hero.pitchSwitchBanner ? (
           <Link
             href={config.hero.pitchSwitchBanner.href}
@@ -56,13 +65,18 @@ export function MarketingPitchPage({ variant }: { variant: MarketingPitchVariant
             {config.hero.pitchSwitchBanner.label}
           </Link>
         ) : null}
-        <div
-          className={`mb-8 inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-xs font-medium ${config.hero.badge.className}`}
-        >
-          <BadgeIcon className="h-3.5 w-3.5" />
-          {config.hero.badge.label}
+        <div className="mb-4 flex flex-wrap items-center justify-center gap-2">
+          <span className="inline-flex items-center rounded-full border border-[#22C55E]/25 bg-[#22C55E]/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-[#22C55E]">
+            {MARKETING_BETA_BADGE}
+          </span>
+          <div
+            className={`inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-xs font-medium ${config.hero.badge.className}`}
+          >
+            <BadgeIcon className="h-3.5 w-3.5" />
+            {config.hero.badge.label}
+          </div>
         </div>
-        <h1 className="mb-6 text-4xl leading-tight font-bold tracking-tight md:text-6xl lg:text-7xl">
+        <h1 className="mb-5 text-3xl leading-[1.15] font-bold tracking-tight sm:text-4xl md:mb-6 md:text-6xl lg:text-7xl">
           {variant === "btc" ? (
             <>
               Every Dollar You Spend <span className="text-[#F7931A]">Could Have Been Bitcoin</span>
@@ -73,8 +87,10 @@ export function MarketingPitchPage({ variant }: { variant: MarketingPitchVariant
             </>
           )}
         </h1>
-        <p className="mb-10 max-w-2xl text-lg leading-relaxed text-muted-foreground md:text-xl">{config.hero.subhead}</p>
-        <div className="flex flex-col items-center gap-4 sm:flex-row">
+        <p className="mb-8 max-w-2xl text-base leading-relaxed text-muted-foreground sm:mb-10 sm:text-lg md:text-xl">
+          {config.hero.subhead}
+        </p>
+        <div className="flex w-full max-w-md flex-col items-stretch gap-3 sm:max-w-none sm:flex-row sm:items-center sm:justify-center sm:gap-4">
           <button
             type="button"
             onClick={handleGetStarted}
@@ -92,7 +108,7 @@ export function MarketingPitchPage({ variant }: { variant: MarketingPitchVariant
         </div>
       </section>
 
-      <section id="features" className="mx-auto max-w-5xl px-6 pb-20 md:pb-28">
+      <section id="features" className="mx-auto max-w-5xl px-4 pb-16 sm:px-6 sm:pb-20 md:pb-28">
         <div className="grid gap-6 md:grid-cols-3">
           <MarketingFeatureCard
             icon={<HighlightIcon className={`h-6 w-6 ${config.features.highlight.accentClass}`} />}
@@ -112,8 +128,8 @@ export function MarketingPitchPage({ variant }: { variant: MarketingPitchVariant
         </div>
       </section>
 
-      <section className="mx-auto max-w-4xl px-6 pb-20 md:pb-28">
-        <h2 className="mb-12 text-center text-3xl font-bold md:text-4xl">How It Works</h2>
+      <section className="mx-auto max-w-4xl px-4 pb-16 sm:px-6 sm:pb-20 md:pb-28">
+        <h2 className="mb-8 text-center text-2xl font-bold sm:mb-12 sm:text-3xl md:text-4xl">How it works</h2>
         <div className="flex flex-col gap-8">
           {config.howItWorks.map((item) => (
             <div key={item.step} className="flex items-start gap-5">
@@ -129,7 +145,7 @@ export function MarketingPitchPage({ variant }: { variant: MarketingPitchVariant
         </div>
       </section>
 
-      <section className="mx-auto max-w-3xl px-6 pb-20 text-center md:pb-28">
+      <section className="mx-auto max-w-3xl px-4 pb-16 text-center sm:px-6 sm:pb-20 md:pb-28">
         <div className="rounded-3xl border border-[#1F1F1F] bg-[#0D0D0D] p-8 md:p-12">
           <h2 className="mb-4 text-2xl font-bold md:text-3xl">{config.cta.title}</h2>
           <p className="mx-auto mb-8 max-w-lg text-muted-foreground">
@@ -162,7 +178,7 @@ export function MarketingPitchPage({ variant }: { variant: MarketingPitchVariant
         </div>
       </section>
 
-      <footer className="border-t border-[#1F1F1F] px-6 py-8 text-center">
+      <footer className="border-t border-[#1F1F1F] px-4 py-8 text-center sm:px-6">
         <div className="flex flex-col items-center gap-3">
           <BitbudgetLogo variant={logoVariant} />
           <p className="max-w-md text-xs text-muted-foreground">

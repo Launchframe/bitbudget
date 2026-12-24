@@ -8,29 +8,31 @@ export const MARKETING_SOURCE_REPO_URL = "https://github.com/Launchframe/bitbudg
 /** Founder-approved encryption feature card (Private tier today). */
 export const MARKETING_ENCRYPTED_PAYEES_NOTES = {
   title: "Encrypted payees & notes",
-  body: "Who you transact with is your business, so transaction payees and notes are encrypted on your device before they reach our servers. Amounts, dates, and categories stay visible so income and reports can be delivered to you.",
+  body: "Who you pay stays on your device until it is encrypted. Payees and notes are ciphertext on our servers; amounts, dates, and envelope assignments stay readable so your budget can add up.",
 } as const
 
 export const MARKETING_ENVELOPE_BUDGETING = {
-  title: "Envelope Budgeting",
+  title: "Envelope budgeting",
   description:
-    "Organize spending into envelopes — Rent, Food, Entertainment, and more. Allocate your income and track where every dollar goes.",
+    "Give every dollar a job. Rent, groceries, fun money — fund envelopes from your paycheck and see what is left before you swipe.",
 } as const
 
 /** Shared CTA / trust paragraph (MIT, free core, optional Premium). */
 export const MARKETING_TRUST_PARAGRAPH =
-  "Envelope budgeting and encryption are free on bitbudget.io. Optional Premium covers live bank sync and AI-powered capture so we can pay for Plaid and model usage—never required for private manual budgeting."
+  "Core envelope budgeting and payee/note encryption are free on bitbudget.io. Premium (optional) pays for Plaid bank sync and AI-assisted capture — never required to budget by hand."
 
 export const MARKETING_TRUST_TAIL =
-  "No ads, no data selling, no ad-tech tracking."
+  "No ads. No selling your ledger. No cross-site ad trackers."
 
 /** Footer suffix shared by both variants. */
 export const MARKETING_FOOTER_SUFFIX =
-  "End-to-end encrypted payees and notes. Optional Premium on bitbudget.io for hosted sync and capture."
+  "Encrypted payees and notes. Premium optional for bank sync and capture."
 
-export const MARKETING_CTA_BUTTON_LABEL = "Get Started — Core budgeting is free"
+export const MARKETING_CTA_BUTTON_LABEL = "Start free — core budgeting"
 
-export const MARKETING_HEADER_GET_STARTED = "Get Started"
+export const MARKETING_HEADER_GET_STARTED = "Get started"
+
+export const MARKETING_BETA_BADGE = "Public beta on bitbudget.io"
 
 export type MarketingPitchVariant = "btc" | "vanilla"
 
@@ -76,7 +78,7 @@ export const MARKETING_VARIANT_CONFIG: Record<
   btc: {
     onboardingSource: "btc",
     logoVariant: "default",
-    footerLead: "MIT-licensed Bitcoin opportunity cost envelope budgeting.",
+    footerLead: "Bitcoin opportunity-cost envelope budgeting. MIT-licensed.",
     crossPitchLink: {
       href: "/welcome",
       label: "Prefer budgeting without Bitcoin UI? →",
@@ -93,24 +95,24 @@ export const MARKETING_VARIANT_CONFIG: Record<
         label: "Powered by the Bitcoin standard",
       },
       subhead:
-        "BitBudget tracks the opportunity cost of your spending in Bitcoin terms. See what your purchases would be worth today — and think twice before your next expense.",
-      primaryCta: "Start Tracking",
+        "Log spending in dollars, then see what each purchase would be worth in Bitcoin today. Same private envelopes — with a sharper lens on what you are giving up to spend.",
+      primaryCta: "Start tracking",
     },
     features: {
       highlight: {
         icon: "trending",
-        title: "Opportunity Cost Tracking",
+        title: "Bitcoin opportunity cost",
         description:
-          "Every transaction shows what it would be worth in Bitcoin today. Watch your spending history transform into a powerful savings motivator.",
+          "Every logged expense can show today's sats equivalent. It is not financial advice — it is a gut-check that makes tradeoffs obvious.",
         accentClass: "text-[#F7931A]",
       },
     },
     howItWorks: [
       {
         step: "1",
-        title: "Sign in with Nostr or email",
+        title: "Sign in your way",
         description:
-          "Use your Nostr extension for cypherpunk-grade auth, or sign in with email, Google, or GitHub.",
+          "Nostr extension, email code, Google, or GitHub — then encrypt payees and notes before they sync.",
       },
       HOW_BUDGET_SETUP,
       HOW_LOG_TXNS,
@@ -118,14 +120,14 @@ export const MARKETING_VARIANT_CONFIG: Record<
         step: "4",
         title: "See the opportunity cost",
         description:
-          "Every dollar spent is shown alongside what it would be worth in Bitcoin today. Stack sats smarter.",
+          "Dashboard and transactions show opportunity cost when you want them. Turn the Bitcoin lens on or off in Settings.",
       },
     ],
   },
   vanilla: {
     onboardingSource: "vanilla",
     logoVariant: "vanilla",
-    footerLead: "MIT-licensed envelope budgeting (vanilla view).",
+    footerLead: "Envelope budgeting without the Bitcoin charts. MIT-licensed.",
     crossPitchLink: {
       href: "/landing",
       label: "Looking for the Bitcoin opportunity cost experience? →",
@@ -142,18 +144,18 @@ export const MARKETING_VARIANT_CONFIG: Record<
       badge: {
         className: "bg-[#3B82F6]/10 border-[#3B82F6]/20 text-[#3B82F6]",
         icon: "pie",
-        label: "Simple. Private. Yours. (no Bitcoin UI)",
+        label: "Vanilla view — no Bitcoin UI",
       },
       subhead:
-        "BitBudget is a private, encrypted envelope budgeting app. This page is the streamlined view without Bitcoin opportunity-cost charts—same ledger, same encryption, different presentation.",
-      primaryCta: "Start Budgeting",
+        "Same encrypted ledger as the Bitcoin-first experience — just without sats and opportunity-cost UI. Built for people who want envelopes and privacy without the orange charts.",
+      primaryCta: "Start budgeting",
     },
     features: {
       highlight: {
         icon: "bar-chart",
-        title: "Spending Insights",
+        title: "Spending insights",
         description:
-          "Visualize your spending patterns over time. Understand your habits and make informed decisions about your money.",
+          "Heatmaps and flows show where paychecks go. Spot drift early instead of reconciling surprises at month-end.",
         accentClass: "text-[#3B82F6]",
       },
     },

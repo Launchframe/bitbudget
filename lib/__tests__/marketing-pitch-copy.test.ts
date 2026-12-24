@@ -19,10 +19,8 @@ describe("marketing pitch copy", () => {
       expect(MARKETING_VARIANT_CONFIG[variant].onboardingSource).toBeDefined()
     }
     expect(MARKETING_ENCRYPTED_PAYEES_NOTES.title).toBe("Encrypted payees & notes")
-    expect(MARKETING_ENCRYPTED_PAYEES_NOTES.body).toContain(
-      "Who you transact with is your business",
-    )
-    expect(MARKETING_ENCRYPTED_PAYEES_NOTES.body).toMatch(/amounts, dates, and categories stay visible/i)
+    expect(MARKETING_ENCRYPTED_PAYEES_NOTES.body).toMatch(/Who you pay|payees and notes are ciphertext/i)
+    expect(MARKETING_ENCRYPTED_PAYEES_NOTES.body).toMatch(/amounts, dates, and envelope assignments stay readable/i)
   })
 
   it("does not claim whole-ledger secrecy or unqualified free access", () => {
@@ -42,8 +40,8 @@ describe("marketing pitch copy", () => {
       }
     }
     expect(MARKETING_VARIANT_CONFIG.vanilla.hero.primaryCta).not.toMatch(/\bfree\b/i)
-    expect(MARKETING_CTA_BUTTON_LABEL).toMatch(/core budgeting is free/i)
-    expect(MARKETING_TRUST_PARAGRAPH).toMatch(/^Envelope budgeting and encryption are free/)
+    expect(MARKETING_CTA_BUTTON_LABEL).toMatch(/start free/i)
+    expect(MARKETING_TRUST_PARAGRAPH).toMatch(/^Core envelope budgeting/)
   })
 
   it("names Nostr on both public sign-in steps", () => {

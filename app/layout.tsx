@@ -23,9 +23,9 @@ const jetbrainsMono = localFont({
 })
 
 export const metadata: Metadata = {
-  title: "BitBudget - Bitcoin Opportunity Cost Tracker",
+  title: "BitBudget — private envelope budgeting (beta)",
   description:
-    "MIT-licensed Bitcoin-first envelope budgeting with opportunity cost tracking. Core budgeting is free; optional Premium on bitbudget.io covers bank sync and AI capture.",
+    "Public beta on bitbudget.io: encrypted payees and notes, envelope budgeting, and optional Bitcoin opportunity cost. Core features are free; Premium adds bank sync and capture.",
   applicationName: "BitBudget",
   appleWebApp: {
     capable: true,
