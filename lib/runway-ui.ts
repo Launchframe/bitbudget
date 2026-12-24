@@ -363,9 +363,11 @@ export function scenarioSignedDeltas(input: {
   const oneTimeAbs = Math.abs(
     Number.isFinite(input.oneTimeAmount) ? input.oneTimeAmount : 0,
   )
+  // Zero stays +0 (not -0) so list copy and equality checks stay stable.
   return {
-    monthlyDeltaUsd: input.monthlyFrees ? -monthlyAbs : monthlyAbs,
-    oneTimeUsd: input.oneTimeIn ? oneTimeAbs : -oneTimeAbs,
+    monthlyDeltaUsd:
+      monthlyAbs === 0 ? 0 : input.monthlyFrees ? -monthlyAbs : monthlyAbs,
+    oneTimeUsd: oneTimeAbs === 0 ? 0 : input.oneTimeIn ? oneTimeAbs : -oneTimeAbs,
   }
 }
 

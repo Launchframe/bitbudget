@@ -702,7 +702,7 @@ export function RunwayPage() {
                   <div key={sc.id} className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3 rounded-xl border border-[#1F1F1F] bg-[#1A1A1A]/40 p-3 min-w-0">
                     <div className="flex-1 min-w-0">
                       <span className="text-sm text-foreground block truncate">{sc.label}</span>
-                      <span className="text-xs text-muted-foreground">
+                      <span className="text-xs text-muted-foreground break-words">
                         {sc.monthlyDeltaUsd !== 0 && (
                           <>{sc.monthlyDeltaUsd < 0 ? "Frees " : "Adds "}{formatUsd(Math.abs(sc.monthlyDeltaUsd))}/mo</>
                         )}
@@ -1322,7 +1322,7 @@ function DirectionToggle({
             role="radio"
             aria-checked={selected}
             onClick={() => onChange(opt.value)}
-            className={`text-left rounded-xl border px-2.5 py-2 text-xs transition-colors min-w-0 ${
+            className={`text-left rounded-xl border px-2.5 py-2 text-xs transition-colors min-w-0 break-words leading-snug ${
               selected
                 ? "border-[#F7931A] bg-[#F7931A]/10 text-foreground"
                 : "border-[#333] text-muted-foreground hover:border-[#555]"
@@ -1402,8 +1402,8 @@ function ScenarioAdder({ onAdd }: { onAdd: (sc: RunwayScenario) => void }) {
             value={monthlyDir}
             onChange={(v) => setMonthlyDir(v as "frees" | "costs")}
             options={[
-              { value: "frees", title: "This frees up money" },
-              { value: "costs", title: "This costs money" },
+              { value: "frees", title: "Frees up money" },
+              { value: "costs", title: "Costs money" },
             ]}
           />
           <Input

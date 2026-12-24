@@ -42,8 +42,9 @@ export function RunwayDashboardCard() {
   // not cut off.
   const shell =
     "group w-full text-left flex items-center gap-4 p-4 md:p-5 bg-[#0D0D0D] rounded-2xl border transition-colors min-w-0"
-  // A ready checkup gets an accent border so it reads as actionable at a glance
-  // in the dense dashboard grid; otherwise the card stays visually quiet.
+  // Checkup-ready is shown with the accent border and aria-label only. The
+  // "checkup ready" pill was dropped so the card stays one title + one detail
+  // line on a phone — opening Runway is the checkup; do not re-add the pill.
   const borderClass = checkupReady
     ? "border-[#F7931A]/40 hover:border-[#F7931A]/70"
     : "border-[#1F1F1F] hover:border-[#F7931A]/50"

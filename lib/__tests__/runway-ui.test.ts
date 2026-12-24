@@ -691,6 +691,30 @@ describe("runway glance copy", () => {
         oneTimeIn: true,
       }),
     ).toEqual({ monthlyDeltaUsd: 0, oneTimeUsd: 0 })
+    expect(
+      scenarioSignedDeltas({
+        monthlyAmount: 0,
+        monthlyFrees: true,
+        oneTimeAmount: 0,
+        oneTimeIn: false,
+      }),
+    ).toEqual({ monthlyDeltaUsd: 0, oneTimeUsd: 0 })
+    expect(
+      scenarioSignedDeltas({
+        monthlyAmount: 9_999_999_999,
+        monthlyFrees: false,
+        oneTimeAmount: -8_888_888_888,
+        oneTimeIn: true,
+      }),
+    ).toEqual({ monthlyDeltaUsd: 9_999_999_999, oneTimeUsd: 8_888_888_888 })
+    expect(
+      scenarioSignedDeltas({
+        monthlyAmount: Number.NEGATIVE_INFINITY,
+        monthlyFrees: true,
+        oneTimeAmount: Number.NEGATIVE_INFINITY,
+        oneTimeIn: false,
+      }),
+    ).toEqual({ monthlyDeltaUsd: 0, oneTimeUsd: 0 })
   })
 })
 
