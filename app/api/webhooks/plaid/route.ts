@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/db"
-import { plaidClient } from "@/lib/plaid"
+import { getPlaidClient, isPlaidConfigured } from "@/lib/plaid"
 import { matchEnvelope } from "@/lib/envelope-matcher"
 import { routeTransaction } from "@/lib/confidence-router"
 import crypto from "crypto"
@@ -70,6 +70,12 @@ export async function POST(req: NextRequest) {
         skipped: "premium_required",
       })
     }
+    if (!isPlaidConfigured()) {
+      return NextResponse.json(
+        { error: "Plaid is not configured" },
+        { status: 503 },
+      )
+    }
 
     try {
       let cursor: string | undefined =
@@ -90,7 +96,7 @@ export async function POST(req: NextRequest) {
       }
 
       for (;;) {
-        const syncResponse = await plaidClient.transactionsSync({
+        const syncResponse = await getPlaidClient().transactionsSync({
           access_token: plaidItem.accessToken,
           cursor: cursor ?? undefined,
         })
