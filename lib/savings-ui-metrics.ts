@@ -32,7 +32,7 @@ export function sumMonthlyIncomeCredits(
       (t) =>
         !t.excludeFromMainHistory &&
         t.type === "credit" &&
-        t.date.startsWith(monthKey) &&
+        getMonthKey(t.date) === monthKey &&
         MONTHLY_INCOME_SOURCES.has(t.source ?? "manual"),
     )
     .reduce((sum, t) => sum + t.amount, 0)

@@ -65,7 +65,7 @@ describe("routeTransaction", () => {
     const { prisma } = await import("@/lib/db")
     const { routeTransaction } = await import("@/lib/confidence-router")
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
-      publicKey: null,
+      publicKey: "pk",
     } as never)
     vi.mocked(prisma.pendingTransaction.create).mockResolvedValue({
       id: "p1",
@@ -204,27 +204,25 @@ describe("routeTransaction", () => {
     expect(call.data.notes).toBe("enc:morning coffee")
   })
 
-  it("falls back to plaintext payee/notes when user has no publicKey", async () => {
+  it("throws when user has no publicKey (no plaintext fallback)", async () => {
     const { prisma } = await import("@/lib/db")
     const { routeTransaction } = await import("@/lib/confidence-router")
+    const { ServerEncryptionRequiredError } = await import("@/lib/server-encryption-required")
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       publicKey: null,
     } as never)
-    vi.mocked(prisma.pendingTransaction.create).mockResolvedValue({ id: "p3" } as never)
 
-    await routeTransaction("u1", {
-      payee: "Gas Station",
-      amount: 40,
-      date: new Date("2025-01-01"),
-      notes: "fill up",
-      confidence: 0.3,
-      source: "sms",
-      suggestedEnvelopeId: null,
-    })
-
-    const call = vi.mocked(prisma.pendingTransaction.create).mock.calls[0][0]
-    expect(call.data.payee).toBe("Gas Station")
-    expect(call.data.notes).toBe("fill up")
+    await expect(
+      routeTransaction("u1", {
+        payee: "Gas Station",
+        amount: 40,
+        date: new Date("2025-01-01"),
+        notes: "fill up",
+        confidence: 0.3,
+        source: "sms",
+        suggestedEnvelopeId: null,
+      }),
+    ).rejects.toBeInstanceOf(ServerEncryptionRequiredError)
   })
 
   it("defaults tags to '[]' when not provided", async () => {

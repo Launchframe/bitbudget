@@ -36,6 +36,10 @@ vi.mock("@/lib/confidence-router", () => ({
   routeTransaction: vi.fn().mockResolvedValue({ route: "pending", id: "pend_1" }),
 }))
 
+vi.mock("@/lib/server-encrypt", () => ({
+  encryptFieldForUser: vi.fn((text: string) => (text ? `enc:${text}` : null)),
+}))
+
 import { routeTransaction } from "@/lib/confidence-router"
 
 import { parseBankAlertText } from "@/lib/bank-alert-parser"
@@ -50,12 +54,14 @@ import { requirePremiumOrTrial } from "@/lib/subscription"
 describe("ingestNotificationAlert", () => {
   const openAiKey = "test-openai-key"
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks()
     process.env.OPENAI_API_KEY = openAiKey
     vi.mocked(requirePremiumOrTrial).mockResolvedValue(true)
     vi.mocked(notificationIngestAlreadySeen).mockResolvedValue(false)
     vi.mocked(claimNotificationIngestIdempotency).mockResolvedValue("claimed")
+    const { prisma } = await import("@/lib/db")
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({ publicKey: "pk" } as never)
   })
 
   it("rejects when not premium", async () => {

@@ -5,8 +5,7 @@ import { useApp } from "@/lib/app-context"
 import {
   formatUsd,
   formatUsdPrecise,
-  getCurrentMonthKey,
-  getEnvelopeBalance,
+  getEnvelopeBalanceAllTime,
   type Envelope,
 } from "@/lib/data"
 import { envelopeBudgetProgressPct } from "@/lib/envelope-card-metrics"
@@ -99,7 +98,6 @@ export function FillEnvelopesDialog({
   const [search, setSearch] = useState("")
   const [sortMode, setSortMode] = useState<SortMode>("amount_high")
   const [page, setPage] = useState(0)
-  const monthKey = getCurrentMonthKey()
   const tileRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
   const displayRows = fundedRows && (distributionInvalid || fundedRows.length > 0) ? fundedRows : rows
@@ -111,11 +109,11 @@ export function FillEnvelopesDialog({
       .filter((e) => rowById.has(e.id))
       .map((env) => {
         const row = rowById.get(env.id)!
-        const current = getEnvelopeBalance(activeTransactions, env.id, monthKey)
+        const current = getEnvelopeBalanceAllTime(activeTransactions, env.id)
         const finalBal = current + row.deltaUsd
         return { env, row, current, finalBal }
       })
-  }, [discretionaryEnvelopes, activeTransactions, monthKey, rowById])
+  }, [discretionaryEnvelopes, activeTransactions, rowById])
 
   const sorted = useMemo(() => {
     const q = search.trim().toLowerCase()

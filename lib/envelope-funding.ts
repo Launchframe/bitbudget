@@ -20,6 +20,10 @@ import {
   paycheckBatchPeriodKey,
 } from "@/lib/budget-period"
 import {
+  calendarDateToStorageInstant,
+  todayTransactionCalendarDay,
+} from "@/lib/transaction-dates"
+import {
   grossIncomeForFundingRun,
   grossIncomeForPaydayUser,
   paydayDomListInUtcMonth,
@@ -177,12 +181,12 @@ export async function creditPaycheckToSavings(userId: string, runDateUtc?: Date)
     : grossIncomeForFundingRun(user.monthlyIncome, user.payCadence, now, dailyAllowed)
   if (!Number.isFinite(gross) || gross <= 0) return 0
 
-  const dateStr = now.toISOString().split("T")[0]!
+  const dateStr = todayTransactionCalendarDay(now)
   const btcPrice = await getBtcPriceForDate(dateStr)
   const encIncome = encryptFieldForUser(LEDGER_INCOME_PAYEE_LABEL, user.publicKey)
   if (!encIncome) return 0
 
-  const fundingDate = new Date(`${dateStr}T12:00:00.000Z`)
+  const fundingDate = calendarDateToStorageInstant(dateStr)
 
   return prisma.$transaction(async (tx) => {
     for (const key of periodKeys) {
@@ -301,13 +305,13 @@ export async function processMonthlyBudgetAllocations(
   const savingsBalance = await savingsEnvelopeBalanceAllTime(userId, savings.id)
   if (sumTopUp > savingsBalance + 0.015) return 0
 
-  const dateStr = now.toISOString().split("T")[0]!
+  const dateStr = todayTransactionCalendarDay(now)
   const btcPrice = await getBtcPriceForDate(dateStr)
   const encAllocOut = encryptFieldForUser(LEDGER_ALLOCATION_PAYEE_LABEL, user.publicKey)
   const encAllocIn = encryptFieldForUser(LEDGER_ALLOCATION_PAYEE_LABEL, user.publicKey)
   if (!encAllocOut || !encAllocIn) return 0
 
-  const fundingDate = new Date(`${dateStr}T12:00:00.000Z`)
+  const fundingDate = calendarDateToStorageInstant(dateStr)
   const periodKey = allocationBatchPeriodKey(now)
 
   return prisma.$transaction(async (tx) => {
@@ -867,9 +871,9 @@ export async function createRetroMissedPaycheckBatch(
     return { ok: false, error: "Allocation math failed — try again or contact support." }
   }
 
-  const dateStr = now.toISOString().split("T")[0]!
+  const dateStr = todayTransactionCalendarDay(now)
   const btcPrice = await getBtcPriceForDate(dateStr)
-  const fundingDate = new Date(`${dateStr}T12:00:00.000Z`)
+  const fundingDate = calendarDateToStorageInstant(dateStr)
 
   const encIncomePayee = encryptFieldForUser(RETRO_PAYCHECK_PAYEE_PLAIN, pk)
   if (!encIncomePayee) return { ok: false, error: "Could not encrypt payee." }

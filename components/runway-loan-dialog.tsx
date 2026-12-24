@@ -18,9 +18,8 @@ import {
 } from "@/components/ui/collapsible"
 import { handleDialogEnterToPrimary } from "@/lib/dialog-enter-submit"
 import { todayTransactionCalendarDay } from "@/lib/transaction-dates"
+import { btcToSats } from "@/lib/loan-health"
 import { ChevronDown } from "lucide-react"
-
-const SATS_PER_BTC = 100_000_000
 
 function todayIso(): string {
   return todayTransactionCalendarDay()
@@ -102,7 +101,7 @@ export function RunwayLoanDialog({
 
   const submit = useCallback(async () => {
     setError(null)
-    const collateralSats = Math.round((parseFloat(collateralBtc) || 0) * SATS_PER_BTC)
+    const collateralSats = btcToSats(parseFloat(collateralBtc) || 0)
     const apr = (parseFloat(aprPercent) || 0) / 100
     const body = {
       label: label.trim(),

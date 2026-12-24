@@ -24,6 +24,10 @@ import { isBudgetAllocationDay, sweepBatchPeriodKey } from "@/lib/budget-period"
 import { isDailyCadenceBlocked } from "@/lib/pay-cadence-server"
 import { encryptFieldForUser } from "@/lib/server-encrypt"
 import {
+  calendarDateToStorageInstant,
+  todayTransactionCalendarDay,
+} from "@/lib/transaction-dates"
+import {
   resolveSweepCapMultiplier,
   sweepAmountForEnvelope,
 } from "@/lib/sweep-math"
@@ -109,9 +113,9 @@ export async function sweepDiscretionaryEnvelopesForUser(
   const budgetRows = envelopeRows.filter((env) => isBudgetEnvelope(env.systemRole))
   if (budgetRows.length === 0) return 0
 
-  const dateStr = now.toISOString().split("T")[0]!
+  const dateStr = todayTransactionCalendarDay(now)
   const btcPrice = await getBtcPriceForDate(dateStr)
-  const sweepDate = new Date(`${dateStr}T12:00:00.000Z`)
+  const sweepDate = calendarDateToStorageInstant(dateStr)
   const pk = user.publicKey.trim()
 
   return prisma.$transaction(async (tx) => {
@@ -326,9 +330,9 @@ export async function createManualEnvelopeSweep(
 
   if (validEntries.length === 0) return 0
 
-  const dateStr = now.toISOString().split("T")[0]!
+  const dateStr = todayTransactionCalendarDay(now)
   const btcPrice = await getBtcPriceForDate(dateStr)
-  const sweepDate = new Date(`${dateStr}T12:00:00.000Z`)
+  const sweepDate = calendarDateToStorageInstant(dateStr)
   const periodKey = `manual-sweep-${randomUUID()}`
 
   return prisma.$transaction(async (tx) => {
@@ -385,10 +389,10 @@ export interface ManualDeficitCoverEntry {
 export async function createManualDeficitCover(
   userId: string,
   rawEntries: ManualDeficitCoverEntry[],
-  runDateUtc?: Date,
+  options?: { runDateUtc?: Date; monthKey?: string },
 ): Promise<number> {
-  const now = runDateUtc ?? new Date()
-  const monthKey = monthKeyFromDate(now)
+  const now = options?.runDateUtc ?? new Date()
+  const monthKey = options?.monthKey?.trim() || monthKeyFromDate(now)
 
   const user = await prisma.user.findUnique({
     where: { id: userId },
@@ -446,9 +450,9 @@ export async function createManualDeficitCover(
   const savingsBalance = await savingsEnvelopeBalanceAllTime(userId, savings.id)
   if (totalCover > savingsBalance + 0.015) return 0
 
-  const dateStr = now.toISOString().split("T")[0]!
+  const dateStr = todayTransactionCalendarDay(now)
   const btcPrice = await getBtcPriceForDate(dateStr)
-  const coverDate = new Date(`${dateStr}T12:00:00.000Z`)
+  const coverDate = calendarDateToStorageInstant(dateStr)
   const periodKey = `deficit-cover-${randomUUID()}`
 
   const encOut = encryptFieldForUser(DEFICIT_COVER_FROM_SAVINGS_LABEL, pk)

@@ -50,7 +50,10 @@ export function EnvelopeDeficitCoverDialog({
       const res = await fetch("/api/transactions/envelope-deficit-cover", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ entries: [{ envelopeId, amount: amt }] }),
+        body: JSON.stringify({
+          entries: [{ envelopeId, amount: amt }],
+          monthKey,
+        }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {

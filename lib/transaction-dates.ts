@@ -77,6 +77,28 @@ export function todayTransactionCalendarDay(now = new Date()): string {
   return transactionCalendarDay(now.toISOString())
 }
 
+/** `YYYY-MM` month key for a `Date` using the same local calendar rules as transaction rows. */
+export function calendarMonthKeyFromDate(d: Date): string {
+  return transactionCalendarDayFromDate(d).slice(0, 7)
+}
+
+/** Half-open `[start, end)` bounds for a calendar month (local noon anchors). */
+export function periodBoundsCalendarMonth(
+  monthKey: string,
+): { start: Date; end: Date } | null {
+  if (!/^\d{4}-\d{2}$/.test(monthKey)) return null
+  const [y, m] = monthKey.split("-").map(Number)
+  if (y == null || m == null || m < 1 || m > 12) return null
+  const startIso = `${y}-${String(m).padStart(2, "0")}-01`
+  const endYear = m === 12 ? y + 1 : y
+  const endMonth = m === 12 ? 1 : m + 1
+  const endIso = `${endYear}-${String(endMonth).padStart(2, "0")}-01`
+  return {
+    start: calendarDateToStorageInstant(startIso),
+    end: calendarDateToStorageInstant(endIso),
+  }
+}
+
 /** Value for `<input type="date" />` from a transaction date string. */
 export function dateInputValueFromTransactionDate(value: string): string {
   return transactionCalendarDay(value)

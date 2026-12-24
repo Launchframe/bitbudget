@@ -4,6 +4,10 @@ import {
   TX_SOURCE_ENVELOPE_TRANSFER_OUT,
 } from "@/lib/constants"
 import type { Transaction } from "@/lib/data"
+import {
+  todayTransactionCalendarDay,
+  transactionCalendarDay,
+} from "@/lib/transaction-dates"
 import { isEnvelopeFundingLeg } from "@/lib/ledger-funding-display"
 import { isRunwayStackMove } from "@/lib/runway-posting"
 import {
@@ -42,10 +46,11 @@ export function filterUserFacingExpenses(transactions: readonly Transaction[]): 
   return transactions.filter(isUserFacingExpense)
 }
 
+/** Calendar day bucket for charts and dashboard series (local transaction calendar). */
 export function txnIsoDate(date: string): string {
-  return date.split("T")[0]!
+  return transactionCalendarDay(date)
 }
 
 export function todayUtcIso(now = new Date()): string {
-  return now.toISOString().split("T")[0]!
+  return todayTransactionCalendarDay(now)
 }

@@ -11,6 +11,8 @@ import {
 } from "@/lib/sendgrid-inbound-verify"
 import { assertPremiumTrialInboxAllowed, requirePremiumOrTrial } from "@/lib/subscription"
 import { encryptFieldForUser } from "@/lib/server-encrypt"
+import { ServerEncryptionRequiredError } from "@/lib/server-encryption-required"
+import { isProductionEmailDeployment } from "@/lib/email-transport"
 import { tryParseStatementCsv } from "@/lib/statement-csv"
 
 const publicKeyEnv = process.env.SENDGRID_INBOUND_WEBHOOK_PUBLIC_KEY
@@ -94,6 +96,18 @@ export async function POST(req: NextRequest) {
     const recipientMatch = extractReceiptInboxToken(to)
     const senderEmail = extractEmail(from)
     const resolvedViaInboxToken = !!recipientMatch
+
+    if (isProductionEmailDeployment() && !resolvedViaInboxToken) {
+      return NextResponse.json(
+        {
+          error: "Forbidden",
+          message:
+            "Forward receipts to your personal BitBudget inbox address (receipts+token@…) from Settings.",
+        },
+        { status: 403 },
+      )
+    }
+
     const user = recipientMatch
       ? await prisma.user.findUnique({
           where: { receiptInboxToken: recipientMatch },
@@ -147,13 +161,15 @@ export async function POST(req: NextRequest) {
               { status: 403 },
             )
           }
-          const encryptedTransactions = result.transactions.map((t) => ({
-            ...t,
-            payee: encryptFieldForUser(t.payee, keyRow.publicKey) ?? t.payee,
-            notes: t.notes
-              ? encryptFieldForUser(t.notes, keyRow.publicKey) ?? t.notes
-              : null,
-          }))
+          const encryptedTransactions = result.transactions.map((t) => {
+            const payee = encryptFieldForUser(t.payee, keyRow.publicKey)
+            if (!payee) throw new ServerEncryptionRequiredError()
+            const notes = t.notes
+              ? encryptFieldForUser(t.notes, keyRow.publicKey)
+              : null
+            if (t.notes && !notes) throw new ServerEncryptionRequiredError()
+            return { ...t, payee, notes }
+          })
           const dates = encryptedTransactions.map((t) => t.date).sort()
           await prisma.pendingStatementBatch.create({
             data: {
@@ -187,17 +203,14 @@ export async function POST(req: NextRequest) {
     try {
       parsed = await parseReceiptText(text)
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      if (message.includes("429") || message.includes("rate limit")) {
+      const errMessage = err instanceof Error ? err.message : String(err)
+      if (errMessage.includes("429") || errMessage.includes("rate limit")) {
         return NextResponse.json(
           { error: "Receipt parsing is temporarily rate-limited. Try again in a minute." },
           { status: 503, headers: { "Retry-After": "60" } },
         )
       }
-      return NextResponse.json(
-        { error: "Could not parse receipt. " + message },
-        { status: 422 },
-      )
+      return NextResponse.json({ error: "Could not parse receipt." }, { status: 422 })
     }
 
     if (!parsed.payee && !parsed.amount) {
@@ -220,21 +233,44 @@ export async function POST(req: NextRequest) {
     const confidence = resolvedViaInboxToken
       ? matchedConfidence
       : Math.min(matchedConfidence, MAX_CONFIDENCE_WITHOUT_TOKEN)
-    const result = await routeTransaction(user.id, {
-      payee: parsed.payee || "Unknown",
-      amount,
-      date,
-      source: "email_forward",
-      suggestedEnvelopeId: envelopeMatch?.envelopeId ?? null,
-      confidence,
-      rawInput: `Subject: ${subject}\n\n${text.slice(0, 500)}`,
-    })
+    let result
+    try {
+      result = await routeTransaction(user.id, {
+        payee: parsed.payee || "Unknown",
+        amount,
+        date,
+        source: "email_forward",
+        suggestedEnvelopeId: envelopeMatch?.envelopeId ?? null,
+        confidence,
+        rawInput: `Subject: ${subject}\n\n${text.slice(0, 500)}`,
+      })
+    } catch (routeErr) {
+      if (routeErr instanceof ServerEncryptionRequiredError) {
+        return NextResponse.json(
+          {
+            error: "Encryption not configured",
+            message: "Complete security setup before forwarding receipts.",
+          },
+          { status: 403 },
+        )
+      }
+      throw routeErr
+    }
 
     const originalSender = extractOriginalSender(text, subject) || senderEmail
-    await checkAndQueueSender(originalSender, parsed.payee, amount)
+    await checkAndQueueSender(originalSender, amount)
 
     return NextResponse.json({ success: true, route: result.route, id: result.id })
   } catch (err) {
+    if (err instanceof ServerEncryptionRequiredError) {
+      return NextResponse.json(
+        {
+          error: "Encryption not configured",
+          message: "Complete security setup before forwarding receipts.",
+        },
+        { status: 403 },
+      )
+    }
     console.error("inbound email error:", err)
     return NextResponse.json({ error: "Internal error" }, { status: 500 })
   }
@@ -259,11 +295,7 @@ function extractOriginalSender(text: string, subject: string): string | null {
   return null
 }
 
-async function checkAndQueueSender(
-  senderAddress: string,
-  samplePayee: string | null,
-  sampleAmount: number,
-): Promise<void> {
+async function checkAndQueueSender(senderAddress: string, sampleAmount: number): Promise<void> {
   const domain = senderAddress.split("@")[1]
   const domainPattern = domain ? `*@${domain}` : null
 
@@ -293,7 +325,7 @@ async function checkAndQueueSender(
     await prisma.pendingSenderReview.create({
       data: {
         senderAddress,
-        samplePayee: samplePayee || null,
+        samplePayee: null,
         sampleAmount: sampleAmount || null,
       },
     })

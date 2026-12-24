@@ -3,7 +3,8 @@ import { prisma } from "@/lib/db"
 import { plaidClient } from "@/lib/plaid"
 import { matchEnvelope } from "@/lib/envelope-matcher"
 import { routeTransaction } from "@/lib/confidence-router"
-import crypto from "crypto"
+import { ServerEncryptionRequiredError } from "@/lib/server-encryption-required"
+import { verifyPlaidWebhook } from "@/lib/plaid-webhook-verify"
 import { activateReferral } from "@/lib/referral"
 import { requirePremiumOrTrialOrReferralBankLinkPending } from "@/lib/subscription"
 import { Prisma } from "@prisma/client"
@@ -17,31 +18,16 @@ export async function POST(req: NextRequest) {
     req.headers.get("Plaid-Verification") ??
     req.headers.get("PLAID-WEBHOOK-SIGNATURE")
 
-  const secret = process.env.PLAID_WEBHOOK_SECRET
-
-  if (!signatureHeader || !secret) {
+  if (!signatureHeader) {
     return NextResponse.json(
-      { error: "Invalid Plaid webhook: missing signature or secret" },
+      { error: "Invalid Plaid webhook: missing signature" },
       { status: 400 },
     )
   }
 
-  const expectedHmac = crypto
-    .createHmac("sha256", secret)
-    .update(rawBody, "utf8")
-    .digest("hex")
-
-  const received = Buffer.from(signatureHeader, "utf8")
-  const expected = Buffer.from(expectedHmac, "utf8")
-
-  if (
-    received.length !== expected.length ||
-    !crypto.timingSafeEqual(received, expected)
-  ) {
-    return NextResponse.json(
-      { error: "Invalid Plaid webhook signature" },
-      { status: 401 },
-    )
+  const verified = await verifyPlaidWebhook(rawBody, signatureHeader)
+  if (!verified.ok) {
+    return NextResponse.json({ error: verified.error }, { status: verified.status })
   }
 
   const body = JSON.parse(rawBody) as {
@@ -167,6 +153,12 @@ export async function POST(req: NextRequest) {
 
       return NextResponse.json({ processed })
     } catch (err) {
+      if (err instanceof ServerEncryptionRequiredError) {
+        return NextResponse.json(
+          { error: "Encryption not configured for user" },
+          { status: 403 },
+        )
+      }
       console.error("Plaid sync error:", err)
       return NextResponse.json(
         { error: "Sync failed" },

@@ -7,6 +7,9 @@ import {
 } from "@/lib/notification-ingest-idempotency"
 import { routeTransaction } from "@/lib/confidence-router"
 import { matchEnvelope } from "@/lib/envelope-matcher"
+import { prisma } from "@/lib/db"
+import { encryptFieldForUser } from "@/lib/server-encrypt"
+import { ServerEncryptionRequiredError } from "@/lib/server-encryption-required"
 import { assertPremiumTrialInboxAllowed, requirePremiumOrTrial } from "@/lib/subscription"
 
 export const NOTIFICATION_FORWARD_SOURCE = "notification_forward"
@@ -130,7 +133,22 @@ export async function ingestNotificationAlert(
 
   const pkg = payload.package?.trim()
   const rawPrefix = idempotencyKey ? `idempotency:${idempotencyKey}\n` : ""
-  const rawInput = `${rawPrefix}${pkg ? `package:${pkg}\n` : ""}${alertText.slice(0, 500)}`
+  const rawPlain = `${rawPrefix}${pkg ? `package:${pkg}\n` : ""}${alertText.slice(0, 500)}`
+
+  const keyRow = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { publicKey: true },
+  })
+  const rawInput = encryptFieldForUser(rawPlain, keyRow?.publicKey)
+  if (!rawInput) {
+    await releaseClaim()
+    return {
+      ok: false,
+      status: 403,
+      error: "Encryption not configured",
+      message: "Complete security setup before forwarding notifications.",
+    }
+  }
 
   let result
   try {
@@ -147,6 +165,14 @@ export async function ingestNotificationAlert(
     })
   } catch (err) {
     await releaseClaim()
+    if (err instanceof ServerEncryptionRequiredError) {
+      return {
+        ok: false,
+        status: 403,
+        error: "Encryption not configured",
+        message: "Complete security setup before forwarding notifications.",
+      }
+    }
     throw err
   }
 

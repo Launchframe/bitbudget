@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/db"
 import { sendVerificationCode } from "@/lib/email"
+import { isE2eTestApiEnabled } from "@/lib/e2e-api-guard"
+import { EmailTransportUnavailableError } from "@/lib/email-transport"
 
 function generateCode(): string {
   return String(Math.floor(100000 + Math.random() * 900000))
@@ -24,7 +26,7 @@ export async function POST(req: NextRequest) {
      * Only applies when E2E_TEST is set and the address is under @bitbudget.test
      * (see e2e/). Never enable E2E_TEST in production deployments.
      */
-    if (process.env.E2E_TEST === "true" && normalizedEmail.endsWith("@bitbudget.test")) {
+    if (isE2eTestApiEnabled() && normalizedEmail.endsWith("@bitbudget.test")) {
       const e2eCode = process.env.E2E_EMAIL_CODE?.trim() ?? ""
       if (!/^[0-9]{6}$/.test(e2eCode)) {
         return NextResponse.json(
@@ -66,7 +68,17 @@ export async function POST(req: NextRequest) {
       },
     })
 
-    await sendVerificationCode(normalizedEmail, code)
+    try {
+      await sendVerificationCode(normalizedEmail, code)
+    } catch (sendErr) {
+      if (sendErr instanceof EmailTransportUnavailableError) {
+        return NextResponse.json(
+          { error: "Email sign-in is temporarily unavailable." },
+          { status: 503 },
+        )
+      }
+      throw sendErr
+    }
 
     return NextResponse.json({ sent: true })
   } catch (err) {

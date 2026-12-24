@@ -5,9 +5,18 @@ import {
   type ManualDeficitCoverEntry,
 } from "@/lib/envelope-sweep"
 
+const MONTH_KEY_RE = /^\d{4}-\d{2}$/
+
 export function parseEntries(body: unknown): ManualDeficitCoverEntry[] | null {
+  const parsed = parseDeficitCoverBody(body)
+  return parsed?.entries ?? null
+}
+
+export function parseDeficitCoverBody(
+  body: unknown,
+): { entries: ManualDeficitCoverEntry[]; monthKey?: string } | null {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return null
-  const { entries } = body as { entries?: unknown }
+  const { entries, monthKey } = body as { entries?: unknown; monthKey?: unknown }
   if (!Array.isArray(entries)) return null
 
   const parsed: ManualDeficitCoverEntry[] = []
@@ -19,7 +28,14 @@ export function parseEntries(body: unknown): ManualDeficitCoverEntry[] | null {
     if (!Number.isFinite(amountNum) || amountNum <= 0) return null
     parsed.push({ envelopeId: envelopeId.trim(), amount: amountNum })
   }
-  return parsed.length > 0 ? parsed : null
+  if (parsed.length === 0) return null
+
+  let month: string | undefined
+  if (monthKey !== undefined) {
+    if (typeof monthKey !== "string" || !MONTH_KEY_RE.test(monthKey.trim())) return null
+    month = monthKey.trim()
+  }
+  return { entries: parsed, monthKey: month }
 }
 
 export async function POST(req: NextRequest) {
@@ -35,15 +51,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 })
   }
 
-  const entries = parseEntries(body)
-  if (!entries) {
+  const parsed = parseDeficitCoverBody(body)
+  if (!parsed) {
     return NextResponse.json(
       { error: "entries must be a non-empty array of { envelopeId, amount }" },
       { status: 400 },
     )
   }
 
-  const created = await createManualDeficitCover(session.user.id, entries)
+  const created = await createManualDeficitCover(session.user.id, parsed.entries, {
+    monthKey: parsed.monthKey,
+  })
   if (created <= 0) {
     return NextResponse.json(
       {

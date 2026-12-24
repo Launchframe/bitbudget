@@ -1,11 +1,20 @@
+import { timingSafeEqual } from "crypto"
 import { NextRequest, NextResponse } from "next/server"
 import { sendAlert, type AlertSeverity } from "@/lib/alert"
 
 function verifyIncomingSecret(req: NextRequest): boolean {
   const expected = process.env.OPS_ALERTS_INCOMING_SECRET?.trim()
   if (!expected) return false
-  const auth = req.headers.get("authorization")
-  return auth === `Bearer ${expected}`
+  const received = req.headers.get("authorization") ?? ""
+  const want = `Bearer ${expected}`
+  const a = Buffer.from(want, "utf8")
+  const b = Buffer.from(received, "utf8")
+  if (a.length !== b.length) return false
+  try {
+    return timingSafeEqual(a, b)
+  } catch {
+    return false
+  }
 }
 
 function parseSeverity(raw: unknown): AlertSeverity {
