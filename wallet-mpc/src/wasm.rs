@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     DkgRound1, DkgRound2, Error, Participant, PublicPackage, Round2Messages, SigningNonce,
-    SigningSession, WalletShare,
+    SigningSession, WalletShare, possession,
     repair::{self, RefreshMessages},
     unified::{SpendContext, UnifiedSighash},
 };
@@ -497,4 +497,22 @@ pub fn repair_share_a(public_package: &[u8], sigma_b: &[u8], sigma_c: &[u8]) -> 
     Ok(WasmWalletShare(
         repair::repair_share_a(&public, sigma_b, sigma_c).map_err(js)?,
     ))
+}
+
+#[wasm_bindgen(js_name = sign_share_possession)]
+pub fn wasm_sign_share_possession(id: u16, share: &[u8], public_package: &[u8], message_digest: &[u8]) -> JsResult<Vec<u8>> {
+    let participant = participant(id)?;
+    let public = PublicPackage::deserialize(public_package).map_err(js)?;
+    let share = WalletShare::import_secret_share(participant, share, public).map_err(js)?;
+  Ok(possession::sign_share_possession(&share, &digest(message_digest)?).map_err(js)?.to_vec())
+}
+
+#[wasm_bindgen(js_name = verify_share_possession)]
+pub fn wasm_verify_share_possession(public_package: &[u8], id: u16, message_digest: &[u8], signature: &[u8]) -> JsResult<()> {
+    let participant = participant(id)?;
+    let public = PublicPackage::deserialize(public_package).map_err(js)?;
+    let signature: &[u8; 64] = signature
+        .try_into()
+        .map_err(|_| JsError::new("signature must contain 64 bytes"))?;
+    possession::verify_share_possession(&public, participant, &digest(message_digest)?, signature).map_err(js)
 }

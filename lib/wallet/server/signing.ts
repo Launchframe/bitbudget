@@ -4,6 +4,7 @@ import { requireCreationConfig, testNetworkSchema, walletProfileId, WalletError 
 import { loadWalletMpc } from "@/lib/wallet/server/mpc"
 import { openCosignerShare } from "@/lib/wallet/server/spend-passphrase"
 import { burnSigningGrantAndCommitment, requireGrant, type GrantBinding } from "@/lib/wallet/server/grants"
+import { MAX_FEE_SATS } from "@/lib/wallet/spend-builder"
 import { commitmentsHashInput, spendCommitSchema, spendRequestDigest, type SpendCommit, type SpendCommitResponse } from "@/lib/wallet/spend-request"
 import { decodeSpentOutputs, decodeUnsignedTransaction } from "@/lib/wallet/spend-builder"
 
@@ -60,9 +61,14 @@ export async function cosignSpend(userId: string, walletId: string, origin: stri
   }
   if (tx.inputs.length !== input.inputs.length || spent.length !== input.inputs.length || tx.outputs.length === 0) throw new WalletError(400, "invalid-spend-request")
   if (tx.inputs.some((i) => i.scriptSigLen !== 0)) throw new WalletError(400, "invalid-spend-request")
-  const inSum = spent.reduce((s, o) => s + o.valueSats, 0)
-  const outSum = tx.outputs.reduce((s, o) => s + o.valueSats, 0)
+  const inSum = spent.reduce((sum, o) => sum + BigInt(o.valueSats), BigInt(0))
+  const outSum = tx.outputs.reduce((sum, o) => sum + BigInt(o.valueSats), BigInt(0))
   if (outSum > inSum) throw new WalletError(400, "invalid-spend-request")
+  const fee = inSum - outSum
+  const maxFee = BigInt(MAX_FEE_SATS)
+  if (fee < BigInt(0) || fee > maxFee || (inSum > BigInt(0) && fee * BigInt(2) > inSum)) {
+    throw new WalletError(400, "invalid-spend-request")
+  }
 
   const core = await loadWalletMpc()
   const publicPackage = new Uint8Array(wallet.publicPackage)

@@ -51,6 +51,9 @@ impl RepairHelper {
         if peer == self.participant || peer == Participant::A {
             return Err(Error::Roster);
         }
+        if peer_delta.is_empty() || peer_delta.iter().all(|byte| *byte == 0) {
+            return Err(Error::Transcript);
+        }
         let own = self.deltas.get(&self.participant.id()).ok_or(Error::Transcript)?.serialize();
         let deltas = [
             frost::keys::repairable::Delta::deserialize(&own)?,

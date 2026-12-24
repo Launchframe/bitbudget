@@ -40,40 +40,70 @@ export async function deriveSpendPassphraseKey(passphrase: string, salt: Uint8Ar
 }
 
 /** Domain-separated grant digest. Salt stays out of the grant row. */
+export async function spendPassphraseDigestFromKey(salt: Uint8Array, key: Uint8Array<ArrayBuffer>): Promise<string> {
+  const payload = new Uint8Array(salt.length + key.length)
+  payload.set(salt, 0)
+  payload.set(key, salt.length)
+  try {
+    return bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", payload)))
+  } finally {
+    payload.fill(0)
+  }
+}
+
 export async function spendPassphraseDigest(passphrase: string, salt: Uint8Array): Promise<string> {
   const key = await deriveSpendPassphraseKey(passphrase, salt)
   try {
-    const payload = new Uint8Array(salt.length + key.length)
-    payload.set(salt, 0)
-    payload.set(key, salt.length)
-    try {
-      return bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", payload)))
-    } finally {
-      payload.fill(0)
-    }
+    return await spendPassphraseDigestFromKey(salt, key)
   } finally {
     key.fill(0)
   }
 }
 
+function sealedAdditionalData(version: number, salt: Uint8Array): Uint8Array {
+  const out = new Uint8Array(1 + salt.length)
+  out[0] = version
+  out.set(salt, 1)
+  return out
+}
+
 /** Version 2 inner envelope: version || salt || iv || AES-GCM(share). */
 export async function sealShare(share: Uint8Array, passphrase: string, salt: Uint8Array): Promise<Uint8Array> {
-  if (salt.length !== 16 || !share.length || share.length > 16_384) throw new Error("passphrase-rejected")
   const keyBytes = await deriveSpendPassphraseKey(normalizeSpendPassphrase(passphrase), salt)
+  try {
+    return await sealShareWithKey(share, salt, keyBytes)
+  } finally {
+    keyBytes.fill(0)
+  }
+}
+
+export async function sealShareWithDerivedKey(share: Uint8Array, passphrase: string, salt: Uint8Array): Promise<Uint8Array> {
+  const keyBytes = await deriveSpendPassphraseKey(normalizeSpendPassphrase(passphrase), salt)
+  try {
+    return await sealShareWithKey(share, salt, keyBytes)
+  } finally {
+    keyBytes.fill(0)
+  }
+}
+
+export async function sealShareWithKey(share: Uint8Array, salt: Uint8Array, keyBytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+  if (salt.length !== 16 || !share.length || share.length > 16_384) throw new Error("passphrase-rejected")
   const shareBytes = ownedBytes(share)
+  const version = 2
+  const aad = sealedAdditionalData(version, salt)
   try {
     const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"])
     const iv = crypto.getRandomValues(new Uint8Array(12))
-    const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, shareBytes))
+    const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad as Uint8Array<ArrayBuffer> }, key, shareBytes))
     const out = new Uint8Array(1 + salt.length + iv.length + ciphertext.length)
-    out[0] = 2
+    out[0] = version
     out.set(salt, 1)
     out.set(iv, 1 + salt.length)
     out.set(ciphertext, 1 + salt.length + iv.length)
     return out
   } finally {
-    keyBytes.fill(0)
     shareBytes.fill(0)
+    aad.fill(0)
   }
 }
 
@@ -82,13 +112,16 @@ export async function openSealedShare(sealed: Uint8Array, passphrase: string): P
   const salt = sealed.subarray(1, 17)
   const iv = ownedBytes(sealed.subarray(17, 29))
   const ciphertext = ownedBytes(sealed.subarray(29))
+  const version = sealed[0]
+  const aad = sealedAdditionalData(version, salt)
   const keyBytes = await deriveSpendPassphraseKey(normalizeSpendPassphrase(passphrase), salt)
   try {
     const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["decrypt"])
-    return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext))
+    return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: aad as Uint8Array<ArrayBuffer> }, key, ciphertext))
   } catch {
     throw new Error("passphrase-rejected")
   } finally {
+    aad.fill(0)
     keyBytes.fill(0)
     iv.fill(0)
     ciphertext.fill(0)

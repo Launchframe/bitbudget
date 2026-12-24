@@ -727,3 +727,23 @@ fn repair_recreates_share_a_and_refresh_keeps_the_group_key() {
         .unwrap();
     verify_independent(refreshed[&Participant::A].public_package(), digest, signature);
 }
+
+#[test]
+fn share_possession_proves_and_rejects_forge() {
+    use crate::possession::{sign_share_possession, verify_share_possession};
+    let shares = dkg();
+    let digest = [9u8; 32];
+    let share_c = &shares[&Participant::C];
+    let sig = sign_share_possession(share_c, &digest).unwrap();
+    verify_share_possession(share_c.public_package(), Participant::C, &digest, &sig).unwrap();
+    assert!(verify_share_possession(share_c.public_package(), Participant::C, &[8u8; 32], &sig).is_err());
+}
+
+#[test]
+fn repair_rejects_zero_peer_delta() {
+    let shares = dkg();
+    let helper_b = repair::RepairHelper::start(&shares[&Participant::B]).unwrap();
+    assert!(helper_b
+        .sigma(Participant::C, &[0u8; 32])
+        .is_err());
+}

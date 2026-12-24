@@ -4,7 +4,15 @@ import { prisma } from "@/lib/db"
 import { requireCreationConfig, testNetworkSchema, walletProfileId, WalletError } from "@/lib/wallet/server/config"
 import { unwrapCosignerShare, wrapCosignerShare } from "@/lib/wallet/server/encryption"
 import { consumeGrant, requireGrant, type GrantBinding } from "@/lib/wallet/server/grants"
-import { normalizeSpendPassphrase, openSealedShare, sealShare, spendPassphraseDigest, spendPassphraseSalt } from "@/lib/wallet/spend-passphrase"
+import {
+  deriveSpendPassphraseKey,
+  normalizeSpendPassphrase,
+  openSealedShare,
+  sealShareWithKey,
+  spendPassphraseDigestFromKey,
+  spendPassphraseSalt,
+} from "@/lib/wallet/spend-passphrase"
+import { assertPassphraseAttemptsAllowed, recordPassphraseFailure, recordPassphraseSuccess } from "@/lib/wallet/server/passphrase-guard"
 
 export const armSpendPassphraseSchema = z.object({
   grantId: z.string().uuid(),
@@ -27,11 +35,19 @@ export const spendPassphrasePostSchema = z.union([armSpendPassphraseSchema, chec
  */
 export async function openCosignerShare(envelope: Uint8Array, binding: { userId: string; walletId: string; network: string; publicPackageHash: string }, version: number, passphrase: string): Promise<Uint8Array> {
   if (version !== 2) throw new WalletError(409, "passphrase-required")
+  await assertPassphraseAttemptsAllowed(binding.userId, binding.walletId)
   const inner = unwrapCosignerShare(envelope, { ...binding, purpose: "share" })
   try {
-    return await openSealedShare(inner, passphrase)
+    const share = await openSealedShare(inner, passphrase)
+    await prisma.$transaction(async (tx) => recordPassphraseSuccess(tx, binding.walletId))
+    return share
   } catch (error) {
     if (error instanceof WalletError) throw error
+    try {
+      await recordPassphraseFailure(binding.userId, binding.walletId)
+    } catch (locked) {
+      if (locked instanceof WalletError) throw locked
+    }
     throw new WalletError(403, "passphrase-rejected")
   } finally {
     inner.fill(0)
@@ -60,9 +76,11 @@ export async function armSpendPassphrase(userId: string, walletId: string, origi
   const salt = spendPassphraseSalt(input.saltHex)
   let passphrase: string
   let digest: string
+  let derivedKey: Uint8Array<ArrayBuffer> | undefined
   try {
     passphrase = normalizeSpendPassphrase(input.passphrase)
-    digest = await spendPassphraseDigest(passphrase, salt)
+    derivedKey = await deriveSpendPassphraseKey(passphrase, salt)
+    digest = await spendPassphraseDigestFromKey(salt, derivedKey)
   } catch {
     throw new WalletError(400, "passphrase-rejected")
   }
@@ -83,12 +101,12 @@ export async function armSpendPassphrase(userId: string, walletId: string, origi
   let sealed: Uint8Array | undefined
   let wrapped: Buffer | undefined
   try {
-    sealed = await sealShare(share, passphrase, salt)
+    sealed = await sealShareWithKey(share, salt, derivedKey!)
     wrapped = wrapCosignerShare(sealed, cosignerBinding)
     await prisma.$transaction(async (tx) => {
       await consumeGrant(tx, input.grantId, binding)
       const updated = await tx.walletCosigner.updateMany({
-        where: { walletId, encryptionVersion: version },
+        where: { walletId, encryptionVersion: version, encryptedShare: wallet.cosigner!.encryptedShare },
         data: { encryptedShare: wrapped!, encryptionVersion: 2 },
       })
       if (updated.count !== 1) throw new WalletError(409, "passphrase-rejected")
@@ -96,6 +114,7 @@ export async function armSpendPassphrase(userId: string, walletId: string, origi
   } finally {
     share.fill(0)
     sealed?.fill(0)
+    derivedKey?.fill(0)
   }
   return { armed: true }
 }

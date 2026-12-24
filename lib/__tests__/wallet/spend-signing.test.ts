@@ -15,10 +15,11 @@ import { wrapCosignerShare } from "@/lib/wallet/server/encryption"
 
 const mocks = vi.hoisted(() => ({
   findWallet: vi.fn(), findGrant: vi.fn(), tx: vi.fn(), core: vi.fn(),
-  findCredentials: vi.fn(), createChallenge: vi.fn(),
+  findCredentials: vi.fn(), createChallenge: vi.fn(), findCosigner: vi.fn(), updateCosigner: vi.fn(),
 }))
 vi.mock("@/lib/db", () => ({ prisma: {
   walletAccount: { findFirst: mocks.findWallet },
+  walletCosigner: { findFirst: mocks.findCosigner, updateMany: mocks.updateCosigner },
   walletGrant: { findFirst: mocks.findGrant },
   walletCredential: { findMany: mocks.findCredentials },
   walletChallenge: { create: mocks.createChallenge },
@@ -78,8 +79,11 @@ beforeEach(() => {
     id: walletId, userId: "owner", network: "signet", status: "ready", derivationContext: context.derivationContext,
     publicPackage: Buffer.from("aabbcc", "hex"), cosigner: { encryptedShare: Buffer.alloc(40, 1) },
   })
+  mocks.findCosigner.mockResolvedValue({ passphraseLockedUntil: null, passphraseFailCount: 0, passphraseWindowStart: null })
+  mocks.updateCosigner.mockResolvedValue({ count: 1 })
   mocks.tx.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn({
     walletAccount: { findFirst: async () => ({ id: walletId }) },
+    walletCosigner: { updateMany: mocks.updateCosigner },
     walletGrant: { updateMany: async () => ({ count: 1 }) },
     walletNonceUse: { create: async () => ({}) },
   }))
@@ -201,7 +205,7 @@ describe("co-signer spend validation", () => {
     const body = { ...commit(), passphrase: "correct horse" }
     await expect(cosignSpend("owner", walletId, origin, body)).rejects.toMatchObject({ status: 400, code: "cosign-failed" })
     expect(importShare).toHaveBeenCalledTimes(1)
-    expect(mocks.tx).toHaveBeenCalledTimes(1)
+    expect(mocks.tx).toHaveBeenCalledTimes(2)
     const expectedHash = createHash("sha256").update(commitmentsHashInput(body.aCommitmentsHex)).digest("hex")
     expect(expectedHash).toMatch(/^[0-9a-f]{64}$/)
   })

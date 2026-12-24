@@ -58,7 +58,10 @@ describe("arm spending passphrase", () => {
       grantId, passphrase: "correct horse", saltHex: salt.toString("hex"),
     })).resolves.toEqual({ armed: true })
     expect(mocks.findGrant).toHaveBeenCalledWith({ where: expect.objectContaining({ operation: "arm-passphrase", digest, lineage: null }) })
-    expect(mocks.updateShare).toHaveBeenCalledWith({ where: { walletId, encryptionVersion: 1 }, data: expect.objectContaining({ encryptionVersion: 2 }) })
+    expect(mocks.updateShare).toHaveBeenCalledWith({
+      where: { walletId, encryptionVersion: 1, encryptedShare: expect.anything() },
+      data: expect.objectContaining({ encryptionVersion: 2 }),
+    })
     expect(mocks.consume).toHaveBeenCalled()
   })
 

@@ -265,7 +265,7 @@ function isLocalOrOnionHost(hostname: string): boolean {
   const parts = h.split(".")
   const isIpv4 =
     parts.length === 4 &&
-    parts.every((p) => /^\d+$/.test(p) && Number(p) >= 0 && Number(p) <= 255)
+    parts.every((p) => /^(?:0|[1-9]\d{0,2})$/.test(p) && Number(p) <= 255)
   if (!isIpv4) return false
 
   const [a, b] = parts.map(Number)
