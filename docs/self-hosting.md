@@ -29,7 +29,9 @@ Edit `.env`:
 docker compose up -d --build
 ```
 
-Open the app at the URL you configured (e.g. `http://192.168.1.50:3000` on LAN).
+By default, compose binds the app to **127.0.0.1:3000** on the host (reverse-proxy or VPN Serve friendly). For direct LAN access to `:3000`, set `APP_BIND_HOST=0.0.0.0` in `.env`.
+
+Open the app at the URL you configured (e.g. `http://192.168.1.50:3000` on LAN when `APP_BIND_HOST=0.0.0.0`, or via your reverse proxy / Tailscale Serve URL).
 
 Check health:
 
@@ -39,7 +41,7 @@ curl -s http://127.0.0.1:3000/api/health
 
 ## Remote access: VPN into home
 
-The default compose file publishes port **3000** on all interfaces so devices on your **home LAN** can reach the app. The internet at large should **not** reach port 3000 unless you knowingly expose it (firewall + reverse proxy).
+Compose no longer publishes **3000** on all interfaces by default. Use **`APP_BIND_HOST=0.0.0.0`** for LAN-wide `:3000`, or keep loopback and front the app with Tailscale Serve, Caddy, or nginx. The internet at large should **not** reach port 3000 unless you knowingly expose it (firewall + reverse proxy).
 
 For the supermarket, road trip, or coffee shop:
 

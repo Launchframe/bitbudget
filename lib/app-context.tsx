@@ -48,7 +48,12 @@ import {
 } from "@/lib/txn-cache"
 import { syncUserPublicKey } from "@/lib/sync-user-public-key"
 import { transactionSyncUserMessage } from "@/lib/transaction-sync-user-message"
-import { enqueuePendingCreate, isBrowserOffline, shouldQueueMutation } from "@/lib/offline-queue"
+import {
+  clearOfflineDb,
+  enqueuePendingCreate,
+  isBrowserOffline,
+  shouldQueueMutation,
+} from "@/lib/offline-queue"
 import { flushOfflineQueue } from "@/lib/offline-sync"
 import { clearPendingNsec, clearNsecOnboardingIntent, getPendingNsec } from "@/lib/nostr-local-signer"
 
@@ -1372,7 +1377,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setTxnLoadPhase("init")
     setRecurringTransactions([])
     void (async () => {
-      if (uid) await clearDb(uid).catch(() => {})
+      if (uid) {
+        await Promise.all([clearDb(uid), clearOfflineDb(uid)]).catch(() => {})
+      }
       signOut({ callbackUrl: "/auth" })
     })()
   }, [])

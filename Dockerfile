@@ -30,6 +30,12 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm exec prisma generate \
   && pnpm exec next build
 
+FROM builder AS prisma-cli
+# Follow pnpm symlinks so Prisma CLI + engines are real directories in the runtime image.
+RUN mkdir -p /prisma-cli/node_modules \
+  && cp -aL /app/node_modules/prisma /prisma-cli/node_modules/prisma \
+  && cp -aL /app/node_modules/@prisma /prisma-cli/node_modules/@prisma
+
 FROM base AS runner
 WORKDIR /app
 ENV NODE_ENV=production
@@ -43,13 +49,13 @@ COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY --from=builder /app/prisma ./prisma
+COPY --from=prisma-cli /prisma-cli/node_modules/prisma ./node_modules/prisma
+COPY --from=prisma-cli /prisma-cli/node_modules/@prisma ./node_modules/@prisma
 COPY scripts/docker-entrypoint.sh /app/docker-entrypoint.sh
 
-# Prisma CLI for `migrate deploy` at container start (client is bundled in standalone server).
 USER root
-RUN npm install prisma@5.22.0 --no-audit --no-fund \
-  && chmod +x /app/docker-entrypoint.sh \
-  && chown -R nextjs:nodejs /app/node_modules /app/docker-entrypoint.sh /app/prisma
+RUN chmod +x /app/docker-entrypoint.sh \
+  && chown -R nextjs:nodejs /app/node_modules/prisma /app/node_modules/@prisma /app/docker-entrypoint.sh /app/prisma
 USER nextjs
 EXPOSE 3000
 ENTRYPOINT ["/app/docker-entrypoint.sh"]

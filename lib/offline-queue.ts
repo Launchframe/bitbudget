@@ -88,6 +88,24 @@ export async function countPendingMutations(userId: string): Promise<number> {
   return n
 }
 
+/** Remove all queued offline mutations for this user (call on sign-out). */
+export async function clearOfflineDb(userId: string): Promise<void> {
+  if (typeof indexedDB === "undefined") return
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.deleteDatabase(dbName(userId))
+    req.onsuccess = () => resolve()
+    req.onerror = () => reject(req.error)
+    req.onblocked = () => {
+      reject(
+        req.error ??
+          new Error(
+            "IndexedDB delete is blocked (another tab may have the database open). Close other BitBudget tabs and try again.",
+          ),
+      )
+    }
+  })
+}
+
 /** True when the browser reports offline or a fetch failed at the network layer. */
 export function shouldQueueMutation(err: unknown): boolean {
   if (typeof navigator !== "undefined" && navigator.onLine === false) return true
