@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
-import { plaidClient, plaidSecret } from "@/lib/plaid"
+import { getPlaidClient, isPlaidConfigured } from "@/lib/plaid"
 import { activateReferral } from "@/lib/referral"
 import { plaidApiErrorMessage } from "@/lib/plaid-link-feedback"
 import { premiumForbiddenResponse, requirePremiumOrTrialOrReferralBankLinkPending } from "@/lib/subscription"
@@ -25,7 +25,7 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     )
   }
-  if (!process.env.PLAID_CLIENT_ID || !plaidSecret) {
+  if (!isPlaidConfigured()) {
     return NextResponse.json(
       { error: "Plaid is not configured" },
       { status: 503 },
@@ -34,11 +34,11 @@ export async function POST(req: NextRequest) {
 
   try {
     const exchangeResponse =
-      await plaidClient.itemPublicTokenExchange({ public_token })
+      await getPlaidClient().itemPublicTokenExchange({ public_token })
     const accessToken = exchangeResponse.data.access_token
     const itemId = exchangeResponse.data.item_id
 
-    const accountsResponse = await plaidClient.accountsGet({
+    const accountsResponse = await getPlaidClient().accountsGet({
       access_token: accessToken,
     })
 

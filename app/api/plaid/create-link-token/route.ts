@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
-import { plaidClient, plaidSecret } from "@/lib/plaid"
+import { getPlaidClient, isPlaidConfigured } from "@/lib/plaid"
 import {
   premiumForbiddenResponse,
   requirePremiumOrTrialOrReferralBankLinkPending,
@@ -17,7 +17,7 @@ export async function POST() {
       "Bank sync requires premium, an active trial, or an accepted referral (link a bank to finish signup)",
     )
   }
-  if (!process.env.PLAID_CLIENT_ID || !plaidSecret) {
+  if (!isPlaidConfigured()) {
     return NextResponse.json(
       { error: "Plaid is not configured" },
       { status: 503 },
@@ -25,7 +25,7 @@ export async function POST() {
   }
 
   try {
-    const response = await plaidClient.linkTokenCreate({
+    const response = await getPlaidClient().linkTokenCreate({
       user: { client_user_id: session.user.id },
       client_name: "bitbudget",
       products: [Products.Transactions],
