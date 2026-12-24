@@ -29,8 +29,8 @@ import { makeDedupeKeyComputer } from "@/lib/import-dedupe-key"
 import { findCollidingTransaction, findPayeeAgnosticMatches } from "@/lib/transaction-dedup"
 import type { PayeeMatchCandidate } from "@/lib/transaction-dedup"
 import { clearDraft, loadDraft, saveDraft } from "@/lib/draft-storage"
-import type { PayeeAliasRule } from "@/lib/payee-canonical"
-import { matchLongestAlias, normalizePayeeKey } from "@/lib/payee-canonical"
+import type { PayeeNameRule } from "@/lib/payee-canonical"
+import { matchLongestRule, normalizePayeeKey } from "@/lib/payee-canonical"
 import { analyzeCreditRouting } from "@/lib/import-credit-routing"
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -144,17 +144,17 @@ function formatDate(iso: string): string {
 function resolveDisplayPayee(
   rawPayee: string,
   localAliases: Record<string, string>,
-  loadedAliases: PayeeAliasRule[],
+  loadedAliases: PayeeNameRule[],
 ): string | null {
   if (localAliases[rawPayee]) return localAliases[rawPayee]!
-  const alias = matchLongestAlias(rawPayee, loadedAliases)
+  const alias = matchLongestRule(rawPayee, loadedAliases)
   return alias ? alias.canonicalPayee : null
 }
 
 function resolveCanonicalPayee(
   rawPayee: string,
   localAliases: Record<string, string>,
-  loadedAliases: PayeeAliasRule[],
+  loadedAliases: PayeeNameRule[],
 ): string {
   return resolveDisplayPayee(rawPayee, localAliases, loadedAliases) ?? rawPayee
 }
@@ -263,7 +263,7 @@ export function StatementImporterDialog({
   const [expandedMappingRow, setExpandedMappingRow] = useState<number | null>(null)
   const [localAliases, setLocalAliases] = useState<Record<string, string>>({})
   const [pendingAliasDeletes, setPendingAliasDeletes] = useState<string[]>([])
-  const [loadedAliases, setLoadedAliases] = useState<PayeeAliasRule[]>([])
+  const [loadedAliases, setLoadedAliases] = useState<PayeeNameRule[]>([])
   const [aliasInputs, setAliasInputs] = useState<Record<string, string>>({})
   const [payeeMatchSuggestions, setPayeeMatchSuggestions] = useState<Record<number, PayeeMatchSuggestion>>({})
   const [skippedMatchSuggestions, setSkippedMatchSuggestions] = useState<Set<string>>(new Set())
@@ -629,7 +629,7 @@ export function StatementImporterDialog({
   async function loadAliases() {
     try {
       const res = await fetch("/api/payee-aliases")
-      if (res.ok) setLoadedAliases(await res.json() as PayeeAliasRule[])
+      if (res.ok) setLoadedAliases(await res.json() as PayeeNameRule[])
     } catch {}
   }
 
@@ -814,7 +814,7 @@ export function StatementImporterDialog({
       return next
     })
     // If there's a loaded alias for this payee, queue a delete
-    const loadedAlias = matchLongestAlias(rawPayee, loadedAliases)
+    const loadedAlias = matchLongestRule(rawPayee, loadedAliases)
     if (loadedAlias?.id) {
       setPendingAliasDeletes(prev => [...prev, loadedAlias.id!])
     }
@@ -1102,7 +1102,7 @@ export function StatementImporterDialog({
   }
 
   function renderPayeeMappingPanel(index: number, rawPayee: string) {
-    const existingAlias = localAliases[rawPayee] ?? matchLongestAlias(rawPayee, loadedAliases)?.canonicalPayee
+    const existingAlias = localAliases[rawPayee] ?? matchLongestRule(rawPayee, loadedAliases)?.canonicalPayee
     const suggestion = matchSuggestions[index] ?? payeeMatchSuggestions[index]
     const isSkippedSuggestion = skippedMatchSuggestions.has(rawPayee)
     const normSuggestion = suggestNormalizedPayee(rawPayee)

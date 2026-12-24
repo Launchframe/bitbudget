@@ -12,6 +12,10 @@ import {
   utcEndOfCalendarDay,
 } from "@/lib/transaction-query-dates"
 import { deleteTransactionForUser } from "@/lib/transaction-batch-delete-server"
+import {
+  excludeFromMainHistoryForCreate,
+  normalizeTransactionSourceForCreate,
+} from "@/lib/transaction-create-validation"
 
 function parseTagsJson(raw: string): string[] {
   try {
@@ -62,30 +66,6 @@ function jsonTxnRow(t: {
 }
 
 const TXN_TYPES = new Set(["expense", "credit"])
-
-/** Sources the authenticated client may set on POST /api/transactions (not ledger/cron paths). */
-const CLIENT_POST_SOURCES = new Set(["manual", "round_up", "surplus_sweep"])
-
-function normalizeTransactionSourceForCreate(raw: unknown): string | { error: string } {
-  if (raw === undefined || raw === null) return "manual"
-  if (typeof raw !== "string") return { error: "source must be a string" }
-  const s = raw.trim()
-  if (s.length === 0) return "manual"
-  if (!/^[a-z0-9_]{1,64}$/.test(s)) return { error: "Invalid source" }
-  if (!CLIENT_POST_SOURCES.has(s)) return { error: "Invalid source" }
-  return s
-}
-
-function excludeFromMainHistoryForCreate(
-  source: string,
-  raw: unknown,
-): boolean | { error: string } {
-  if (source === "round_up" || source === "surplus_sweep") return true
-  if (raw === undefined || raw === null) return false
-  if (typeof raw !== "boolean") return { error: "excludeFromMainHistory must be a boolean" }
-  if (raw) return { error: "excludeFromMainHistory not allowed for manual transactions" }
-  return false
-}
 
 export async function GET(req: NextRequest) {
   const session = await auth()
@@ -149,8 +129,11 @@ export async function POST(req: NextRequest) {
   const { date, payee, amount, type, envelopeId, tags, notes, source: rawSource, excludeFromMainHistory: rawExclude } =
     body as Record<string, unknown>
 
-  if (!date || payee == null || amount == null || !type || !envelopeId) {
+  if (!date || payee == null || amount == null || !type || envelopeId == null || envelopeId === "") {
     return NextResponse.json({ error: "Missing required fields" }, { status: 400 })
+  }
+  if (typeof envelopeId !== "string") {
+    return NextResponse.json({ error: "Invalid envelopeId" }, { status: 400 })
   }
   const sourceNorm = normalizeTransactionSourceForCreate(rawSource)
   if (typeof sourceNorm !== "string") {
@@ -163,7 +146,7 @@ export async function POST(req: NextRequest) {
   if (typeof payee !== "string" || payee.trim().length === 0) {
     return NextResponse.json({ error: "Invalid payee" }, { status: 400 })
   }
-  if (!TXN_TYPES.has(type)) {
+  if (typeof type !== "string" || !TXN_TYPES.has(type)) {
     return NextResponse.json({ error: "type must be expense or credit" }, { status: 400 })
   }
   const amountNum = typeof amount === "number" ? amount : Number(amount)
@@ -200,7 +183,7 @@ export async function POST(req: NextRequest) {
       amount: absAmount,
       type,
       tags: JSON.stringify(tags || []),
-      notes: notes || null,
+      notes: typeof notes === "string" ? notes : notes == null ? null : String(notes),
       satsAmount: btcPrice ? usdToSats(absAmount, btcPrice) : null,
       source: sourceNorm,
       excludeFromMainHistory: excludeNorm,
