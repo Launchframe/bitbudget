@@ -15,6 +15,7 @@ import {
 import {
   canMarkChainSendAsSpending,
   chainMovementCalendarDay,
+  chainSpendPriceUsd,
   spendAmountUsdFromSend,
 } from "@/lib/chain-spend"
 import {
@@ -30,11 +31,13 @@ import {
   patchWalletWatch,
   writeWalletWatches,
   type WalletWatch,
+  type WatchScriptType,
 } from "@/lib/wallet-watch-store"
 import { parseWalletWatchInput, sameWatchDescriptor } from "@/lib/wallet-watch-input"
 import {
   fetchXpubChainMovements,
-  fetchXpubConfirmedSats,
+  scanXpubWatch,
+  XPUB_SCAN_CAP,
 } from "@/lib/xpub-watch"
 import type { ChainActivityPurpose } from "@/lib/wallet-confirmed-sats"
 
@@ -55,13 +58,28 @@ function isLatestActivityGeneration(
   return generations[id] === generation
 }
 
-async function refreshConfirmedSats(watch: WalletWatch): Promise<number> {
-  if (watch.kind === "xpub") return fetchXpubConfirmedSats(watch.descriptor)
-  return fetchAddressConfirmedSats(watch.descriptor)
+async function refreshConfirmedSats(
+  watch: WalletWatch,
+  onProgress?: (scanned: number) => void,
+): Promise<{ confirmedSats: number; scriptType?: WatchScriptType; truncated?: boolean }> {
+  if (watch.kind === "xpub") {
+    const scan = await scanXpubWatch(watch.descriptor, {
+      scriptType: watch.scriptType,
+      onProgress,
+    })
+    return {
+      confirmedSats: scan.confirmedSats,
+      scriptType: scan.scriptType,
+      truncated: scan.truncated,
+    }
+  }
+  return { confirmedSats: await fetchAddressConfirmedSats(watch.descriptor) }
 }
 
 async function loadChainMovements(watch: WalletWatch): Promise<AddressChainMovement[]> {
-  if (watch.kind === "xpub") return fetchXpubChainMovements(watch.descriptor)
+  if (watch.kind === "xpub") {
+    return fetchXpubChainMovements(watch.descriptor, { scriptType: watch.scriptType })
+  }
   return fetchAddressChainMovements(watch.descriptor)
 }
 
@@ -71,7 +89,7 @@ async function loadChainMovements(watch: WalletWatch): Promise<AddressChainMovem
  */
 export function RunwayAddressWatch() {
   const { currentUserId, addTransaction, discretionaryEnvelopes, activeEnvelopes } = useApp()
-  const { currentPrice } = useBtcPrices()
+  const { currentPrice, getPriceOnDate } = useBtcPrices()
   const watches = useWalletWatches(currentUserId)
   const purposes = useSyncExternalStore(
     subscribeChainActivityPurpose,
@@ -83,6 +101,8 @@ export function RunwayAddressWatch() {
   const [error, setError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [markBusyTxid, setMarkBusyTxid] = useState<string | null>(null)
+  const [scanProgress, setScanProgress] = useState<Record<string, number>>({})
+  const [scanTruncated, setScanTruncated] = useState<Record<string, boolean>>({})
   const [activity, setActivity] = useState<Record<string, AddressChainMovement[]>>({})
   const [activityError, setActivityError] = useState<Record<string, boolean>>({})
   const watchKey = watches.map((watch) => `${watch.id}:${watch.kind}:${watch.descriptor}`).join("|")
@@ -114,10 +134,19 @@ export function RunwayAddressWatch() {
   }, [watchKey])
 
   async function refreshOne(watch: WalletWatch) {
-    const sats = await refreshConfirmedSats(watch)
+    const result = await refreshConfirmedSats(watch, (scanned) => {
+      setScanProgress((prev) => ({ ...prev, [watch.id]: scanned }))
+    })
     patchWalletWatch(currentUserId, watch.id, {
-      confirmedSats: sats,
+      confirmedSats: result.confirmedSats,
       updatedAt: new Date().toISOString(),
+      ...(result.scriptType ? { scriptType: result.scriptType } : {}),
+    })
+    setScanTruncated((prev) => ({ ...prev, [watch.id]: result.truncated === true }))
+    setScanProgress((prev) => {
+      const next = { ...prev }
+      delete next[watch.id]
+      return next
     })
   }
 
@@ -174,6 +203,11 @@ export function RunwayAddressWatch() {
       try {
         await refreshOne(next)
       } catch {
+        setScanProgress((prev) => {
+          const nextProgress = { ...prev }
+          delete nextProgress[next.id]
+          return nextProgress
+        })
         setError(
           parsed.kind === "xpub"
             ? "Couldn't look up that account. Try again."
@@ -181,7 +215,9 @@ export function RunwayAddressWatch() {
         )
         return
       }
-      await loadActivity(next.id, next)
+      const latest =
+        getWalletWatchSnapshot(currentUserId).find((watch) => watch.id === next.id) ?? next
+      await loadActivity(next.id, latest)
     } finally {
       busyRef.current = false
       setBusyId(null)
@@ -197,6 +233,11 @@ export function RunwayAddressWatch() {
       try {
         await refreshOne(watch)
       } catch {
+        setScanProgress((prev) => {
+          const nextProgress = { ...prev }
+          delete nextProgress[watch.id]
+          return nextProgress
+        })
         setError(
           watch.kind === "xpub"
             ? "Couldn't look up that account. Try again."
@@ -204,7 +245,9 @@ export function RunwayAddressWatch() {
         )
         return
       }
-      await loadActivity(watch.id, watch)
+      const latest =
+        getWalletWatchSnapshot(currentUserId).find((row) => row.id === watch.id) ?? watch
+      await loadActivity(watch.id, latest)
     } finally {
       busyRef.current = false
       setBusyId(null)
@@ -218,21 +261,30 @@ export function RunwayAddressWatch() {
     )
   }
 
+  function priceForSend(row: AddressChainMovement): number | null {
+    return chainSpendPriceUsd({
+      day: chainMovementCalendarDay(row.time, todayTransactionCalendarDay()),
+      currentPriceUsd: currentPrice,
+      getPriceOnDate,
+    })
+  }
+
   async function onMarkSpending(row: AddressChainMovement) {
     if (!currentUserId || markBusyTxid) return
     const purpose: ChainActivityPurpose = purposes[row.txid]?.purpose ?? "uncategorized"
+    const btcPriceUsd = priceForSend(row)
     if (
       !canMarkChainSendAsSpending({
         netSats: row.netSats,
         purpose,
-        btcPriceUsd: currentPrice,
+        btcPriceUsd,
       })
     ) {
       return
     }
     const amount = spendAmountUsdFromSend({
       netSats: row.netSats,
-      btcPriceUsd: currentPrice,
+      btcPriceUsd,
     })
     if (amount == null) return
     const envelopeId =
@@ -273,11 +325,13 @@ export function RunwayAddressWatch() {
       <div className="min-w-0">
         <p className="text-sm font-medium text-foreground">Wallets you watch</p>
         <p className="text-xs text-muted-foreground mt-1">
-          Paste a single address or an account xpub (xpub / ypub / zpub). A single address misses
-          change — wallets send leftover bitcoin to a new address. An account key counts receive and
-          change. The lookup runs in your browser and asks a public block explorer (mempool.space).
-          BitBudget never receives the address or key. The explorer can see your IP address together
-          with what you look up. Seeds and private keys are not accepted.
+          Paste a single address or an account xpub. ypub is nested SegWit, zpub is native SegWit
+          (bc1q). A bare xpub can be legacy (1…) or SegWit — the scan checks which one this account
+          actually used. A single address misses change — wallets send leftover bitcoin to a new
+          address. An account key counts receive and change until 20 unused addresses in a row. The
+          lookup runs in your browser and asks a public block explorer (mempool.space). BitBudget
+          never receives the address or key. The explorer can see your IP address together with what
+          you look up. Seeds and private keys are not accepted.
         </p>
       </div>
 
@@ -297,10 +351,18 @@ export function RunwayAddressWatch() {
                       : "Wallet"}
                   <span className="text-muted-foreground" aria-live="polite">
                     {" · "}
-                    {addressWatchAmountLabel(watch, busyId === watch.id, formatSats)}
+                    {busyId === watch.id && watch.kind === "xpub" && scanProgress[watch.id]
+                      ? `Checking ${scanProgress[watch.id]} addresses…`
+                      : addressWatchAmountLabel(watch, busyId === watch.id, formatSats)}
                   </span>
                 </p>
                 <p className="text-xs text-muted-foreground break-all">{watch.descriptor}</p>
+                {scanTruncated[watch.id] ? (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Stopped after {XPUB_SCAN_CAP} addresses on a branch. Later addresses were not
+                    counted.
+                  </p>
+                ) : null}
                 <AddressActivity
                   rows={activity[watch.id]}
                   failed={activityError[watch.id] === true}
@@ -310,7 +372,7 @@ export function RunwayAddressWatch() {
                     canMarkChainSendAsSpending({
                       netSats: row.netSats,
                       purpose: purposes[row.txid]?.purpose ?? "uncategorized",
-                      btcPriceUsd: currentPrice,
+                      btcPriceUsd: priceForSend(row),
                     })
                   }
                   onMarkSpending={(row) => void onMarkSpending(row)}

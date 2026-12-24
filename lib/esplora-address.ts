@@ -8,6 +8,54 @@ export const DEFAULT_ESPLORA_BASE = "https://mempool.space/api"
 const BASE58_ADDRESS = /^[13][a-km-zA-HJ-NP-Z1-9]{25,34}$/
 const BECH32_ADDRESS = /^bc1[02-9ac-hj-np-z]{11,87}$/i
 
+const ESPLORA_RETRIES = 2
+
+export type EsploraFetchInit = {
+  fetchFn?: typeof fetch
+  baseUrl?: string
+  retries?: number
+  sleepFn?: (ms: number) => Promise<void>
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms)
+  })
+}
+
+function retryableStatus(status: number): boolean {
+  return status === 429 || status >= 500
+}
+
+/** GET an Esplora URL. Retries timeouts, 429, and 5xx. Other failures throw at once. */
+export async function fetchEsplora(
+  url: string,
+  init: EsploraFetchInit | undefined,
+  requestInit: RequestInit,
+): Promise<Response> {
+  const fetchFn = init?.fetchFn ?? fetch
+  const retries = init?.retries ?? ESPLORA_RETRIES
+  const sleepFn = init?.sleepFn ?? sleepMs
+  let lastError: unknown
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const response = await fetchFn(url, requestInit)
+      if (response.ok) return response
+      if (!retryableStatus(response.status) || attempt === retries) {
+        throw new Error("Esplora lookup failed")
+      }
+    } catch (error) {
+      lastError = error
+      if (attempt === retries) break
+      const retryableThrow =
+        !(error instanceof Error) || error.message !== "Esplora lookup failed"
+      if (!retryableThrow) throw error
+    }
+    await sleepFn(250 * 2 ** attempt)
+  }
+  throw lastError instanceof Error ? lastError : new Error("Esplora lookup failed")
+}
+
 /** Bech32 is case-insensitive. Base58 addresses keep their original case. */
 export function canonicalBitcoinAddress(value: string): string {
   const trimmed = value.trim()
@@ -119,6 +167,34 @@ function outputSats(out: unknown): number {
   return value
 }
 
+/**
+ * True when the explorer has seen this address on chain. A spent-to-zero
+ * address still counts as used so a gap-limit scan does not stop early.
+ */
+export function addressUsedFromEsploraBody(body: unknown): boolean {
+  if (!body || typeof body !== "object") return false
+  const chain = (body as { chain_stats?: unknown }).chain_stats
+  if (!chain || typeof chain !== "object") return false
+  const stats = chain as {
+    tx_count?: unknown
+    funded_txo_count?: unknown
+    spent_txo_count?: unknown
+    funded_txo_sum?: unknown
+    spent_txo_sum?: unknown
+  }
+  if (typeof stats.tx_count === "number" && stats.tx_count > 0) return true
+  if (typeof stats.funded_txo_count === "number" && stats.funded_txo_count > 0) return true
+  if (typeof stats.spent_txo_count === "number" && stats.spent_txo_count > 0) return true
+  if (typeof stats.funded_txo_sum === "number" && stats.funded_txo_sum > 0) return true
+  if (typeof stats.spent_txo_sum === "number" && stats.spent_txo_sum > 0) return true
+  return false
+}
+
+export interface AddressWatchStats {
+  confirmedSats: number
+  used: boolean
+}
+
 /** Confirmed sats from an Esplora `/address/:addr` body. Mempool outs are ignored. */
 export function confirmedSatsFromEsploraBody(body: unknown): number | null {
   if (!body || typeof body !== "object") return null
@@ -140,20 +216,25 @@ function reportedEsploraAddress(body: unknown): string | null {
   return typeof reported === "string" && reported.trim() ? reported : null
 }
 
-export async function fetchAddressConfirmedSats(
+export async function fetchAddressWatchStats(
   address: string,
-  init?: { fetchFn?: typeof fetch; baseUrl?: string },
-): Promise<number> {
-  const fetchFn = init?.fetchFn ?? fetch
+  init?: EsploraFetchInit,
+): Promise<AddressWatchStats> {
   const base = (init?.baseUrl ?? DEFAULT_ESPLORA_BASE).replace(/\/$/, "")
   const lookup = canonicalBitcoinAddress(address)
-  const response = await fetchFn(`${base}/address/${encodeURIComponent(lookup)}`, {
-    signal: AbortSignal.timeout(12_000),
-    cache: "no-store",
-    credentials: "omit",
-    referrerPolicy: "no-referrer",
-  })
-  if (!response.ok) {
+  let response: Response
+  try {
+    response = await fetchEsplora(
+      `${base}/address/${encodeURIComponent(lookup)}`,
+      init,
+      {
+        signal: AbortSignal.timeout(12_000),
+        cache: "no-store",
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+      },
+    )
+  } catch {
     throw new Error("Address lookup failed")
   }
   const body: unknown = await response.json()
@@ -164,21 +245,37 @@ export async function fetchAddressConfirmedSats(
   }
   const sats = confirmedSatsFromEsploraBody(body)
   if (sats == null) throw new Error("Address lookup failed")
-  return sats
+  return { confirmedSats: sats, used: addressUsedFromEsploraBody(body) }
+}
+
+export async function fetchAddressConfirmedSats(
+  address: string,
+  init?: EsploraFetchInit,
+): Promise<number> {
+  const stats = await fetchAddressWatchStats(address, init)
+  return stats.confirmedSats
 }
 
 /** Recent confirmed movements. The address is requested from the browser only. */
 export async function fetchAddressChainMovements(
   address: string,
-  init?: { fetchFn?: typeof fetch; baseUrl?: string },
+  init?: EsploraFetchInit,
 ): Promise<AddressChainMovement[]> {
-  const fetchFn = init?.fetchFn ?? fetch
   const base = (init?.baseUrl ?? DEFAULT_ESPLORA_BASE).replace(/\/$/, "")
   const lookup = canonicalBitcoinAddress(address)
-  const response = await fetchFn(`${base}/address/${encodeURIComponent(lookup)}/txs`, {
-    signal: AbortSignal.timeout(12_000),
-  })
-  if (!response.ok) {
+  let response: Response
+  try {
+    response = await fetchEsplora(
+      `${base}/address/${encodeURIComponent(lookup)}/txs`,
+      init,
+      {
+        signal: AbortSignal.timeout(12_000),
+        cache: "no-store",
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+      },
+    )
+  } catch {
     throw new Error("Address activity lookup failed")
   }
   const body: unknown = await response.json()

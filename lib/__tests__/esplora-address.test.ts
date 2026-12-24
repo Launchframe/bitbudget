@@ -4,6 +4,7 @@ import {
   addressWatchError,
   canonicalBitcoinAddress,
   chainMovementsFromEsploraTxs,
+  addressUsedFromEsploraBody,
   confirmedSatsFromEsploraBody,
   fetchAddressChainMovements,
   fetchAddressConfirmedSats,
@@ -87,6 +88,21 @@ describe("confirmedSatsFromEsploraBody", () => {
         chain_stats: { funded_txo_sum: 1, spent_txo_sum: 5 },
       }),
     ).toBe(0)
+  })
+})
+
+describe("addressUsedFromEsploraBody", () => {
+  it("treats a spent-to-zero address as used", () => {
+    expect(
+      addressUsedFromEsploraBody({
+        chain_stats: { funded_txo_sum: 10, spent_txo_sum: 10, tx_count: 2 },
+      }),
+    ).toBe(true)
+    expect(
+      addressUsedFromEsploraBody({
+        chain_stats: { funded_txo_sum: 0, spent_txo_sum: 0, tx_count: 0 },
+      }),
+    ).toBe(false)
   })
 })
 
@@ -186,6 +202,29 @@ describe("fetchAddressConfirmedSats", () => {
         baseUrl: "https://example.test/api",
       }),
     ).rejects.toThrow(/Address lookup failed/)
+  })
+
+  it("retries a 503 and then reads the balance", async () => {
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          address: "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
+          chain_stats: { funded_txo_sum: 9, spent_txo_sum: 2 },
+        }),
+      }) as unknown as typeof fetch
+
+    await expect(
+      fetchAddressConfirmedSats("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", {
+        fetchFn,
+        baseUrl: "https://example.test/api",
+        sleepFn: async () => {},
+      }),
+    ).resolves.toBe(7)
+    expect(fetchFn).toHaveBeenCalledTimes(2)
   })
 })
 

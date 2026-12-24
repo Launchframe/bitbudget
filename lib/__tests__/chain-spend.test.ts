@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach, afterEach, vi } from "vitest"
 import {
   canMarkChainSendAsSpending,
   chainMovementCalendarDay,
+  chainSpendPriceUsd,
   spendAmountUsdFromSend,
 } from "@/lib/chain-spend"
 import {
@@ -37,13 +38,50 @@ describe("spendAmountUsdFromSend", () => {
     expect(spendAmountUsdFromSend({ netSats: -50_000_000, btcPriceUsd: null })).toBeNull()
     expect(spendAmountUsdFromSend({ netSats: -50_000_000, btcPriceUsd: 0 })).toBeNull()
   })
+
+  it("drops a send that rounds to zero cents", () => {
+    // 1 sat at $100,000 is $0.001, which rounds to $0.00.
+    expect(spendAmountUsdFromSend({ netSats: -1, btcPriceUsd: 100_000 })).toBeNull()
+    expect(
+      canMarkChainSendAsSpending({
+        netSats: -1,
+        purpose: "uncategorized",
+        btcPriceUsd: 100_000,
+      }),
+    ).toBe(false)
+  })
+})
+
+describe("chainSpendPriceUsd", () => {
+  it("prefers the send-day price and falls back to spot", () => {
+    expect(
+      chainSpendPriceUsd({
+        day: "2024-01-02",
+        currentPriceUsd: 90_000,
+        getPriceOnDate: (day) => (day === "2024-01-02" ? 40_000 : 0),
+      }),
+    ).toBe(40_000)
+    expect(
+      chainSpendPriceUsd({
+        day: "2024-01-02",
+        currentPriceUsd: 90_000,
+        getPriceOnDate: () => 0,
+      }),
+    ).toBe(90_000)
+    expect(
+      chainSpendPriceUsd({
+        day: "2024-01-02",
+        currentPriceUsd: null,
+      }),
+    ).toBeNull()
+  })
 })
 
 describe("canMarkChainSendAsSpending", () => {
   it("only allows an uncategorized send when a price exists", () => {
     expect(
       canMarkChainSendAsSpending({
-        netSats: -1,
+        netSats: -50_000,
         purpose: "uncategorized",
         btcPriceUsd: 90_000,
       }),

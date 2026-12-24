@@ -14,6 +14,8 @@ export function walletWatchStorageKey(userId: string): string {
 
 export type WatchKind = "address" | "xpub"
 
+export type WatchScriptType = "p2wpkh" | "p2sh-p2wpkh" | "p2pkh"
+
 export interface WalletWatch {
   id: string
   label: string
@@ -22,10 +24,13 @@ export interface WalletWatch {
   descriptor: string
   confirmedSats: number
   updatedAt: string | null
+  /** Detected or SLIP-132 script type for an account xpub. */
+  scriptType?: WatchScriptType
 }
 
 const ROLES = new Set<WatchRole>(["wallet", "exchange", "address"])
 const KINDS = new Set<WatchKind>(["address", "xpub"])
+const SCRIPT_TYPES = new Set<WatchScriptType>(["p2wpkh", "p2sh-p2wpkh", "p2pkh"])
 
 type Listener = () => void
 
@@ -119,13 +124,16 @@ export function writeWalletWatches(userId: string | null, watches: readonly Wall
 export function patchWalletWatch(
   userId: string | null,
   id: string,
-  patch: Pick<WalletWatch, "confirmedSats" | "updatedAt">,
+  patch: Pick<WalletWatch, "confirmedSats" | "updatedAt"> & {
+    scriptType?: WatchScriptType
+  },
 ): void {
   if (!userId) return
   // A bad refresh must not delete the watch. writeWalletWatches drops any row
   // parseWatch rejects, including a fractional or negative balance.
   if (!Number.isInteger(patch.confirmedSats) || patch.confirmedSats < 0) return
   if (patch.updatedAt != null && typeof patch.updatedAt !== "string") return
+  if (patch.scriptType != null && !SCRIPT_TYPES.has(patch.scriptType)) return
   const current = getWalletWatchSnapshot(userId)
   if (!current.some((watch) => watch.id === id)) return
   writeWalletWatches(
@@ -191,6 +199,10 @@ function parseWatch(row: unknown): WalletWatch | null {
         ? value.updatedAt
         : null
   if (value.updatedAt != null && updatedAt == null) return null
+  const scriptType =
+    typeof value.scriptType === "string" && SCRIPT_TYPES.has(value.scriptType as WatchScriptType)
+      ? (value.scriptType as WatchScriptType)
+      : undefined
   return {
     id: value.id.trim(),
     label: value.label.trim().slice(0, 80) || "Wallet",
@@ -199,6 +211,7 @@ function parseWatch(row: unknown): WalletWatch | null {
     descriptor: value.descriptor.trim(),
     confirmedSats: value.confirmedSats as number,
     updatedAt,
+    ...(scriptType ? { scriptType } : {}),
   }
 }
 
