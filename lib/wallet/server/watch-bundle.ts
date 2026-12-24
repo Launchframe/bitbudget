@@ -48,6 +48,7 @@ export async function writeWatchBundle(userId: string, walletId: string, ciphert
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
         const raced = await prisma.walletWatchBundle.findUnique({ where: { walletId } })
+        if (raced && raced.userId !== userId) throw new WalletError(404, "wallet-not-found")
         return { revision: raced?.revision ?? 0, ciphertext: raced ? encode(raced.ciphertext) : null, conflict: true }
       }
       throw error
@@ -60,6 +61,7 @@ export async function writeWatchBundle(userId: string, walletId: string, ciphert
   })
   if (updated.count !== 1) {
     const raced = await prisma.walletWatchBundle.findUnique({ where: { walletId } })
+    if (raced && raced.userId !== userId) throw new WalletError(404, "wallet-not-found")
     return { revision: raced?.revision ?? revision, ciphertext: raced ? encode(raced.ciphertext) : null, conflict: true }
   }
   return { revision: expectedRevision + 1, ciphertext, conflict: false }

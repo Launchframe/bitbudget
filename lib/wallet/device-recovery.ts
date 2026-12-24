@@ -26,6 +26,24 @@ export interface DeviceRecoveryCore {
   }
   repair_share_a(publicPackage: Uint8Array, sigmaB: Uint8Array, sigmaC: Uint8Array): RepairShare
   WasmRefreshRound1: new (id: number) => RefreshRound
+  sign_share_possession(id: number, share: Uint8Array, publicPackage: Uint8Array, messageDigest: Uint8Array): Uint8Array
+}
+
+async function obtainShareCGrant(walletId: string, network: WalletTestNetwork, share: Uint8Array, publicPackage: Uint8Array, core: DeviceRecoveryCore) {
+  const challenge = await walletRequest(`/api/wallets/${walletId}/repair/challenge`, { network })
+  const challengeBody = challenge as { challengeId?: unknown; challengeHex?: unknown }
+  if (typeof challengeBody.challengeId !== "string" || typeof challengeBody.challengeHex !== "string") {
+    throw new WalletClientError("wallet-service-unavailable")
+  }
+  const signature = core.sign_share_possession(3, share, publicPackage, hexToBytes(challengeBody.challengeHex))
+  const proved = await walletRequest(`/api/wallets/${walletId}/repair/prove-share-c`, {
+    network,
+    challengeId: challengeBody.challengeId,
+    shareCSignatureHex: bytesToHex(signature),
+  })
+  const grantBody = proved as { shareCGrantId?: unknown }
+  if (typeof grantBody.shareCGrantId !== "string") throw new WalletClientError("wallet-service-unavailable")
+  return grantBody.shareCGrantId
 }
 
 /**
@@ -50,6 +68,7 @@ export async function enrollRecoveredDevice(input: {
     throw new WalletClientError("wallet-not-found")
   }
   const publicPackage = hexToBytes(opened.context.publicPackageHex)
+  const shareCGrantId = await obtainShareCGrant(opened.context.walletId, input.network, opened.share, publicPackage, input.core)
   const helper = new input.core.WasmRepairHelper(3, opened.share, publicPackage)
   const delta = helper.delta_for(2)
   const refreshA = new input.core.WasmRefreshRound1(1)
@@ -58,22 +77,31 @@ export async function enrollRecoveredDevice(input: {
   const packageC = refreshC.package()
   const started = await walletRequest(
     `/api/wallets/${opened.context.walletId}/repair/begin`, {
+      shareCGrantId,
       deltaFromCHex: bytesToHex(delta), refreshFromAHex: bytesToHex(packageA), refreshFromCHex: bytesToHex(packageC),
       ...(input.passphrase ? { passphrase: input.passphrase } : {}),
     },
   )
-  const startedBody = started as { deltaForCHex?: unknown; sigmaBHex?: unknown; refreshFromBHex?: unknown }
-  if (typeof startedBody.deltaForCHex !== "string" || typeof startedBody.sigmaBHex !== "string" || typeof startedBody.refreshFromBHex !== "string") {
+  const startedBody = started as { deltaForCHex?: unknown; refreshFromBHex?: unknown }
+  if (typeof startedBody.deltaForCHex !== "string" || typeof startedBody.refreshFromBHex !== "string") {
     throw new WalletClientError("wallet-service-unavailable")
   }
+  const sigmaResponse = await walletRequest(`/api/wallets/${opened.context.walletId}/repair/sigma`, {
+    shareCGrantId,
+    deltaFromCHex: bytesToHex(delta),
+    ...(input.passphrase ? { passphrase: input.passphrase } : {}),
+  })
+  const sigmaBody = sigmaResponse as { sigmaBHex?: unknown }
+  if (typeof sigmaBody.sigmaBHex !== "string") throw new WalletClientError("wallet-service-unavailable")
   const sigmaC = helper.sigma(2, hexToBytes(startedBody.deltaForCHex))
-  const repaired = input.core.repair_share_a(publicPackage, hexToBytes(startedBody.sigmaBHex), sigmaC)
+  const repaired = input.core.repair_share_a(publicPackage, hexToBytes(sigmaBody.sigmaBHex), sigmaC)
   if (bytesToHex(repaired.output_key()) !== opened.context.groupPublicKeyHex) throw new WalletClientError("group-key-changed")
   const fromB = hexToBytes(startedBody.refreshFromBHex)
   const roundA = refreshA.advance(2, fromB, 3, packageC)
   const roundC = refreshC.advance(1, packageA, 2, fromB)
   const finished = await walletRequest(
     `/api/wallets/${opened.context.walletId}/repair/finish`, {
+      shareCGrantId,
       round2FromAHex: bytesToHex(roundA.take_message(2)), round2FromCHex: bytesToHex(roundC.take_message(2)),
       ...(input.passphrase ? { passphrase: input.passphrase } : {}),
     },

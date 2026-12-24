@@ -29,6 +29,8 @@ beforeEach(() => {
   db.walletChallenge.updateMany.mockResolvedValue({ count: 1 })
   db.walletCredential.updateMany.mockResolvedValue({ count: 1 })
   db.walletGrant.create.mockResolvedValue({ id: "grant-id", expiresAt: new Date(Date.now() + 60_000) })
+  db.walletCosigner.findFirst.mockResolvedValue({ passphraseLockedUntil: null, passphraseFailCount: 0, passphraseWindowStart: null })
+  db.walletCosigner.updateMany.mockResolvedValue({ count: 1 })
 })
 afterEach(() => vi.unstubAllEnvs())
 
@@ -216,7 +218,11 @@ describe("verified wallet WebAuthn ceremonies", () => {
     const pendingPublicPackage = Buffer.from("pending-package")
     db.walletAccount.findFirst.mockResolvedValue({ id: walletId, publicPackage: Buffer.from("current-package") })
     db.walletAccount.updateMany.mockResolvedValue({ count: 1 })
-    db.walletCosigner.findFirst.mockResolvedValue({ pendingShare, pendingPublicPackage, repairExpiresAt: new Date(Date.now() + 60_000) })
+    db.walletCosigner.findFirst.mockResolvedValue({
+      pendingShare, pendingPublicPackage,
+      repairExpiresAt: new Date(Date.now() + 60_000),
+      repairShareCVerifiedAt: new Date(),
+    })
     db.walletCosigner.updateMany.mockResolvedValue({ count: 1 })
     const { response, challengeId } = await registrationFixture({ recover: true, walletId })
     const result = await registrationVerify(user, "regtest", origin, challengeId, response, { walletId })

@@ -189,4 +189,9 @@ describe("isAllowedExplorerBase", () => {
     expect(isAllowedExplorerBase("http://172.15.0.1").ok).toBe(false)
     expect(isAllowedExplorerBase("http://172.32.0.1").ok).toBe(false)
   })
+
+  it("rejects dotted-quad hosts with invalid octets", () => {
+    expect(isAllowedExplorerBase("http://256.0.0.1").ok).toBe(false)
+    expect(isAllowedExplorerBase("http://10.300.0.1").ok).toBe(false)
+  })
 })

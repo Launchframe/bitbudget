@@ -5,18 +5,33 @@ import { prisma } from "@/lib/db"
 import { bytesToHex, hexToBytes } from "@/lib/wallet/public-data-tools"
 import { requireCreationConfig, testNetworkSchema, WalletError } from "@/lib/wallet/server/config"
 import { unwrapCosignerShare, wrapCosignerShare } from "@/lib/wallet/server/encryption"
-import { loadWalletMpc } from "@/lib/wallet/server/mpc"
+import {
+  consumeRepairShareCGrant,
+  markRepairShareCVerified,
+  repairShareCRecentlyVerified,
+  repairShareCBinding,
+  requireRepairShareCGrant,
+} from "@/lib/wallet/server/share-c-proof"
 import { openCosignerShare } from "@/lib/wallet/server/spend-passphrase"
-import { sealShare } from "@/lib/wallet/spend-passphrase"
+import { deriveSpendPassphraseKey, normalizeSpendPassphrase, sealShareWithKey } from "@/lib/wallet/spend-passphrase"
 
 const material = z.string().regex(/^(?:[0-9a-f]{2}){1,12000}$/)
+const shareCGrantId = z.string().uuid()
+
 export const repairBeginSchema = z.object({
+  shareCGrantId,
   deltaFromCHex: material,
   refreshFromAHex: material,
   refreshFromCHex: material,
   passphrase: z.string().min(8).max(128).optional(),
 }).strict()
+export const repairSigmaSchema = z.object({
+  shareCGrantId,
+  deltaFromCHex: material,
+  passphrase: z.string().min(8).max(128).optional(),
+}).strict()
 export const repairFinishSchema = z.object({
+  shareCGrantId,
   round2FromAHex: material,
   round2FromCHex: material,
   passphrase: z.string().min(8).max(128).optional(),
@@ -64,6 +79,11 @@ function binding(userId: string, walletId: string, network: string, publicPackag
   }
 }
 
+function rejectZeroMaterial(hex: string) {
+  const bytes = hexToBytes(hex)
+  if (!bytes.length || bytes.every((byte) => byte === 0)) throw new WalletError(400, "invalid-request")
+}
+
 async function openShare(wallet: { userId: string; id: string; network: string; publicPackage: Uint8Array; cosigner: { encryptedShare: Uint8Array; encryptionVersion: number } }, passphrase?: string) {
   const shareBinding = { ...binding(wallet.userId, wallet.id, wallet.network, wallet.publicPackage), purpose: "share" as const }
   if (wallet.cosigner.encryptionVersion === 2) {
@@ -75,21 +95,23 @@ async function openShare(wallet: { userId: string; id: string; network: string; 
 
 /**
  * Share B helps recreate A, then starts a refresh. The live co-signer share is not replaced.
- * Recovery is not tier-gated. The server never holds share C.
+ * Recovery is not tier-gated. Share C possession is required before any repair material is released.
  */
 export async function beginShareRepair(userId: string, walletId: string, origin: string, raw: unknown) {
   const input = repairBeginSchema.parse(raw)
+  rejectZeroMaterial(input.deltaFromCHex)
   const wallet = await readyWallet(userId, walletId, origin)
+  await requireRepairShareCGrant(input.shareCGrantId, repairShareCBinding(userId, walletId, wallet.network))
   const repairOpen = wallet.cosigner.repairExpiresAt && wallet.cosigner.repairExpiresAt.getTime() > Date.now()
   if (repairOpen && (wallet.cosigner.repairState || wallet.cosigner.pendingShare)) {
     throw new WalletError(409, "repair-in-progress")
   }
   const secret = await openShare(wallet, input.passphrase)
   try {
+    const { loadWalletMpc } = await import("@/lib/wallet/server/mpc")
     const core = await loadWalletMpc() as unknown as RepairCore
     const helper = new core.WasmRepairHelper(2, secret, new Uint8Array(wallet.publicPackage))
     const delta = helper.delta_for(3)
-    const sigma = helper.sigma(3, hexToBytes(input.deltaFromCHex))
     const refresh = new core.WasmRefreshRound1(2)
     const refreshPackage = refresh.package()
     const state = refresh.export_b_state(hexToBytes(input.refreshFromAHex), hexToBytes(input.refreshFromCHex))
@@ -100,10 +122,34 @@ export async function beginShareRepair(userId: string, walletId: string, origin:
         walletId, encryptedShare: wallet.cosigner.encryptedShare,
         OR: [{ pendingShare: null }, { repairExpiresAt: { lte: new Date() } }],
       },
-      data: { repairState: wrapped, repairExpiresAt: new Date(Date.now() + REPAIR_TTL_MS), pendingShare: null, pendingPublicPackage: null },
+      data: {
+        repairState: wrapped,
+        repairExpiresAt: new Date(Date.now() + REPAIR_TTL_MS),
+        pendingShare: null,
+        pendingPublicPackage: null,
+        repairShareCVerifiedAt: new Date(),
+      },
     })
     if (saved.count !== 1) throw new WalletError(409, "wallet-state-changed")
-    return { deltaForCHex: bytesToHex(delta), sigmaBHex: bytesToHex(sigma), refreshFromBHex: bytesToHex(refreshPackage) }
+    return { deltaForCHex: bytesToHex(delta), refreshFromBHex: bytesToHex(refreshPackage) }
+  } finally {
+    secret.fill(0)
+  }
+}
+
+/** Release B's sigma for C's delta only after Share C possession is proven (never with delta_for(C) in the same response). */
+export async function sigmaShareRepair(userId: string, walletId: string, origin: string, raw: unknown) {
+  const input = repairSigmaSchema.parse(raw)
+  rejectZeroMaterial(input.deltaFromCHex)
+  const wallet = await readyWallet(userId, walletId, origin)
+  await requireRepairShareCGrant(input.shareCGrantId, repairShareCBinding(userId, walletId, wallet.network))
+  const secret = await openShare(wallet, input.passphrase)
+  try {
+    const { loadWalletMpc } = await import("@/lib/wallet/server/mpc")
+    const core = await loadWalletMpc() as unknown as RepairCore
+    const helper = new core.WasmRepairHelper(2, secret, new Uint8Array(wallet.publicPackage))
+    const sigma = helper.sigma(3, hexToBytes(input.deltaFromCHex))
+    return { sigmaBHex: bytesToHex(sigma) }
   } finally {
     secret.fill(0)
   }
@@ -113,12 +159,18 @@ export async function beginShareRepair(userId: string, walletId: string, origin:
 export async function finishShareRepair(userId: string, walletId: string, origin: string, raw: unknown) {
   const input = repairFinishSchema.parse(raw)
   const wallet = await readyWallet(userId, walletId, origin)
+  const shareCBinding = repairShareCBinding(userId, walletId, wallet.network)
+  await requireRepairShareCGrant(input.shareCGrantId, shareCBinding)
   if (!wallet.cosigner.repairState || !wallet.cosigner.repairExpiresAt || wallet.cosigner.repairExpiresAt.getTime() <= Date.now()) {
     throw new WalletError(409, "repair-required")
+  }
+  if (!repairShareCRecentlyVerified(wallet.cosigner.repairShareCVerifiedAt, wallet.cosigner.repairExpiresAt)) {
+    throw new WalletError(403, "share-c-rejected")
   }
   const secret = await openShare(wallet, input.passphrase)
   const state = unwrapCosignerShare(new Uint8Array(wallet.cosigner.repairState), binding(userId, walletId, wallet.network, wallet.publicPackage))
   try {
+    const { loadWalletMpc } = await import("@/lib/wallet/server/mpc")
     const core = await loadWalletMpc() as unknown as RepairCore
     const refresh = core.WasmRefreshRound1.restore_b_state(new Uint8Array(state))
     const round2 = refresh.advance(1, refresh.stored_package(1), 3, refresh.stored_package(3))
@@ -129,18 +181,32 @@ export async function finishShareRepair(userId: string, walletId: string, origin
     const nextPublic = refreshed.public_package()
     const nextOutput = refreshed.output_key()
     if (!wallet.outputKey || Buffer.from(nextOutput).compare(Buffer.from(wallet.outputKey)) !== 0) throw new WalletError(409, "group-key-changed")
-    const sealed = wallet.cosigner.encryptionVersion === 2 ? await sealShare(next, input.passphrase!, crypto.getRandomValues(new Uint8Array(16))) : next
+    let sealed: Uint8Array = next
+    if (wallet.cosigner.encryptionVersion === 2) {
+      if (!input.passphrase) throw new WalletError(409, "passphrase-required")
+      const salt = crypto.getRandomValues(new Uint8Array(16))
+      const key = await deriveSpendPassphraseKey(normalizeSpendPassphrase(input.passphrase), salt)
+      try {
+        sealed = await sealShareWithKey(next, salt, key)
+      } finally {
+        key.fill(0)
+      }
+    }
     const wrapped = wrapCosignerShare(sealed, {
       userId, walletId, network: wallet.network, purpose: "share",
       publicPackageHash: createHash("sha256").update(nextPublic).digest("hex"),
     })
     if (sealed !== next) sealed.fill(0)
     next.fill(0)
-    const saved = await prisma.walletCosigner.updateMany({
-      where: { walletId, encryptedShare: wallet.cosigner.encryptedShare, repairState: wallet.cosigner.repairState },
-      data: { pendingShare: wrapped, pendingPublicPackage: Buffer.from(nextPublic), repairState: null },
+    await prisma.$transaction(async (tx) => {
+      const saved = await tx.walletCosigner.updateMany({
+        where: { walletId, encryptedShare: wallet.cosigner.encryptedShare, repairState: wallet.cosigner.repairState },
+        data: { pendingShare: wrapped, pendingPublicPackage: Buffer.from(nextPublic), repairState: null },
+      })
+      if (saved.count !== 1) throw new WalletError(409, "wallet-state-changed")
+      await markRepairShareCVerified(tx, walletId)
+      await consumeRepairShareCGrant(tx, input.shareCGrantId, shareCBinding)
     })
-    if (saved.count !== 1) throw new WalletError(409, "wallet-state-changed")
     return { refreshToAHex: bytesToHex(toA), refreshToCHex: bytesToHex(toC) }
   } finally {
     secret.fill(0)
@@ -150,13 +216,28 @@ export async function finishShareRepair(userId: string, walletId: string, origin
 
 /** Swap the pending co-signer share into place. Called only inside the recovery passkey transaction. */
 export async function promoteRecoveredCosigner(tx: Prisma.TransactionClient, walletId: string) {
-  const row = await tx.walletCosigner.findFirst({ where: { walletId }, select: { pendingShare: true, pendingPublicPackage: true, repairExpiresAt: true } })
-  if (!row?.pendingShare || !row.pendingPublicPackage || !row.repairExpiresAt || row.repairExpiresAt.getTime() <= Date.now()) throw new WalletError(409, "repair-required")
+  const row = await tx.walletCosigner.findFirst({
+    where: { walletId },
+    select: { pendingShare: true, pendingPublicPackage: true, repairExpiresAt: true, repairShareCVerifiedAt: true },
+  })
+  if (!row?.pendingShare || !row.pendingPublicPackage || !row.repairExpiresAt || row.repairExpiresAt.getTime() <= Date.now()) {
+    throw new WalletError(409, "repair-required")
+  }
+  if (!repairShareCRecentlyVerified(row.repairShareCVerifiedAt, row.repairExpiresAt)) {
+    throw new WalletError(403, "share-c-rejected")
+  }
   const account = await tx.walletAccount.findFirst({ where: { id: walletId }, select: { publicPackage: true } })
   if (!account?.publicPackage) throw new WalletError(409, "repair-required")
   const updated = await tx.walletCosigner.updateMany({
     where: { walletId, pendingShare: row.pendingShare, repairExpiresAt: { gt: new Date() } },
-    data: { encryptedShare: row.pendingShare, pendingShare: null, pendingPublicPackage: null, repairState: null, repairExpiresAt: null },
+    data: {
+      encryptedShare: row.pendingShare,
+      pendingShare: null,
+      pendingPublicPackage: null,
+      repairState: null,
+      repairExpiresAt: null,
+      repairShareCVerifiedAt: null,
+    },
   })
   if (updated.count !== 1) throw new WalletError(409, "repair-required")
   const moved = await tx.walletAccount.updateMany({

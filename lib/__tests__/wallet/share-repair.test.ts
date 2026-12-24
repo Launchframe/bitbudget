@@ -1,22 +1,33 @@
 import { createHash, randomBytes } from "node:crypto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { unwrapCosignerShare, wrapCosignerShare } from "@/lib/wallet/server/encryption"
-import { beginShareRepair, finishShareRepair, promoteRecoveredCosigner } from "@/lib/wallet/server/share-repair"
+import { beginShareRepair, finishShareRepair, promoteRecoveredCosigner, sigmaShareRepair } from "@/lib/wallet/server/share-repair"
 
 const db = vi.hoisted(() => ({
   findWallet: vi.fn(),
   updateCosigner: vi.fn(),
   core: vi.fn(),
+  grant: vi.fn(),
 }))
 vi.mock("@/lib/db", () => ({ prisma: {
   walletAccount: { findFirst: db.findWallet },
   walletCosigner: { updateMany: db.updateCosigner },
+  walletGrant: { findFirst: db.grant, updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({
+    walletCosigner: { updateMany: db.updateCosigner },
+    walletGrant: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+  }),
 } }))
 vi.mock("@/lib/wallet/server/mpc", () => ({ loadWalletMpc: db.core }))
+vi.mock("@/lib/wallet/server/passphrase-guard", () => ({
+  assertPassphraseAttemptsAllowed: vi.fn(),
+  recordPassphraseFailure: vi.fn(),
+}))
 
 const origin = "http://localhost:3001"
 const userId = "owner"
 const walletId = "11111111-1111-4111-8111-111111111111"
+const shareCGrantId = "22222222-2222-4222-8222-222222222222"
 const output = Buffer.from("ab".repeat(32), "hex")
 const publicPackage = Buffer.from("cd".repeat(32), "hex")
 const publicPackageHash = createHash("sha256").update(publicPackage).digest("hex")
@@ -49,6 +60,7 @@ beforeEach(() => {
   vi.stubEnv("WALLET_COSIGNER_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"))
   db.core.mockResolvedValue({ WasmRepairHelper, WasmRefreshRound1 })
   db.updateCosigner.mockResolvedValue({ count: 1 })
+  db.grant.mockResolvedValue({ id: shareCGrantId })
 })
 afterEach(() => vi.unstubAllEnvs())
 
@@ -59,31 +71,46 @@ function wallet(version: number, extra: Record<string, unknown> = {}) {
   })
   return {
     id: walletId, userId, network: "signet", status: "ready", publicPackage, outputKey: output,
-    cosigner: { encryptedShare, encryptionVersion: version, repairState: null, repairExpiresAt: null, pendingShare: null, ...extra },
+    cosigner: {
+      encryptedShare, encryptionVersion: version, repairState: null, repairExpiresAt: null, pendingShare: null,
+      repairShareCVerifiedAt: null, ...extra,
+    },
   }
 }
 
+const repairInput = {
+  shareCGrantId,
+  deltaFromCHex: "0102",
+  refreshFromAHex: "0304",
+  refreshFromCHex: "0506",
+}
+
 describe("share repair", () => {
-  it("stores refresh state without replacing the live co-signer share", async () => {
+  it("stores refresh state without exposing sigma in the begin response", async () => {
     const current = wallet(1)
     db.findWallet.mockResolvedValue(current)
-    const result = await beginShareRepair(userId, walletId, origin, {
-      deltaFromCHex: "0102", refreshFromAHex: "0304", refreshFromCHex: "0506",
-    })
+    const result = await beginShareRepair(userId, walletId, origin, repairInput)
     expect(result.deltaForCHex).toBe("0102")
-    expect(result.sigmaBHex).toBe("0304")
+    expect(result).not.toHaveProperty("sigmaBHex")
     const saved = db.updateCosigner.mock.calls[0][0]
     expect(saved.where.encryptedShare).toBe(current.cosigner.encryptedShare)
     expect(saved.data).not.toHaveProperty("encryptedShare")
     expect(saved.data.repairState).toBeInstanceOf(Buffer)
-    expect(saved.data.pendingShare).toBeNull()
+    expect(saved.data.repairShareCVerifiedAt).toBeInstanceOf(Date)
+  })
+
+  it("returns sigma only from the sigma endpoint", async () => {
+    db.findWallet.mockResolvedValue(wallet(1))
+    const result = await sigmaShareRepair(userId, walletId, origin, {
+      shareCGrantId,
+      deltaFromCHex: "0102",
+    })
+    expect(result.sigmaBHex).toBe("0304")
   })
 
   it("refuses a version 2 share when the spending passphrase is missing", async () => {
     db.findWallet.mockResolvedValue(wallet(2))
-    await expect(beginShareRepair(userId, walletId, origin, {
-      deltaFromCHex: "0102", refreshFromAHex: "0304", refreshFromCHex: "0506",
-    })).rejects.toThrow("passphrase-required")
+    await expect(beginShareRepair(userId, walletId, origin, repairInput)).rejects.toThrow("passphrase-required")
     expect(db.updateCosigner).not.toHaveBeenCalled()
   })
 
@@ -92,9 +119,17 @@ describe("share repair", () => {
       userId, walletId, network: "signet", purpose: "dkg-state",
       publicPackageHash,
     })
-    const current = wallet(1, { repairState, repairExpiresAt: new Date(Date.now() + 60_000) })
+    const current = wallet(1, {
+      repairState,
+      repairExpiresAt: new Date(Date.now() + 60_000),
+      repairShareCVerifiedAt: new Date(),
+    })
     db.findWallet.mockResolvedValue(current)
-    const result = await finishShareRepair(userId, walletId, origin, { round2FromAHex: "0a", round2FromCHex: "0b" })
+    const result = await finishShareRepair(userId, walletId, origin, {
+      shareCGrantId,
+      round2FromAHex: "0a",
+      round2FromCHex: "0b",
+    })
     expect(result.refreshToAHex).toBe("0a")
     const saved = db.updateCosigner.mock.calls[0][0]
     expect(saved.where.encryptedShare).toBe(current.cosigner.encryptedShare)
@@ -115,7 +150,12 @@ describe("share repair", () => {
     const currentPackage = randomBytes(8)
     const tx = {
       walletCosigner: {
-        findFirst: vi.fn(async () => ({ pendingShare, pendingPublicPackage, repairExpiresAt: new Date(Date.now() + 60_000) })),
+        findFirst: vi.fn(async () => ({
+          pendingShare,
+          pendingPublicPackage,
+          repairExpiresAt: new Date(Date.now() + 60_000),
+          repairShareCVerifiedAt: new Date(),
+        })),
         updateMany: vi.fn(async () => ({ count: 1 })),
       },
       walletAccount: {

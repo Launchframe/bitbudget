@@ -744,6 +744,10 @@ model WalletCosigner {
   // Public package that matches pendingShare. The group output key does not change.
   pendingPublicPackage Bytes?
   repairExpiresAt     DateTime?
+  repairShareCVerifiedAt DateTime?
+  passphraseFailCount      Int       @default(0)
+  passphraseLockedUntil    DateTime?
+  passphraseWindowStart    DateTime?
   createdAt           DateTime @default(now())
   wallet              WalletAccount @relation(fields: [walletId], references: [id], onDelete: Cascade)
 }

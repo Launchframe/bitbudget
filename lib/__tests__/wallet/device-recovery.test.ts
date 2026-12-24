@@ -23,7 +23,10 @@ vi.mock("@/lib/wallet/client-http", () => ({
   WalletClientError: class WalletClientError extends Error { constructor(code: string) { super(code) } },
   walletRequest: vi.fn(async (path: string) => {
     events.push(`request:${path}`)
-    if (path.endsWith("/repair/begin")) return { deltaForCHex: "aa", sigmaBHex: "bb", refreshFromBHex: "cc" }
+    if (path.endsWith("/repair/challenge")) return { challengeId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", challengeHex: "11".repeat(32) }
+    if (path.endsWith("/repair/prove-share-c")) return { shareCGrantId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" }
+    if (path.endsWith("/repair/begin")) return { deltaForCHex: "aa", refreshFromBHex: "cc" }
+    if (path.endsWith("/repair/sigma")) return { sigmaBHex: "bb" }
     if (path.endsWith("/repair/finish")) return { refreshToAHex: "dd", refreshToCHex: "ee" }
     throw new Error(path)
   }),
@@ -61,6 +64,7 @@ describe("device recovery order", () => {
       WasmRepairHelper: class { delta_for() { return new Uint8Array([1]) } sigma() { return new Uint8Array([2]) } },
       repair_share_a: () => share(),
       WasmRefreshRound1: class { package() { return new Uint8Array([4]) } advance() { return { take_message: () => new Uint8Array([5]), finish: () => share() } } },
+      sign_share_possession: () => new Uint8Array(64),
     }
     const result = await enrollRecoveredDevice({
       userId: "owner", walletId, fileText: "{}", recoveryPassword: "a-long-password", network: "regtest", core,

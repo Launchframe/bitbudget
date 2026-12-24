@@ -7,6 +7,7 @@ use rand_core::OsRng;
 use zeroize::Zeroizing;
 
 mod dkg_state;
+pub mod possession;
 pub mod repair;
 pub mod taproot;
 pub mod unified;

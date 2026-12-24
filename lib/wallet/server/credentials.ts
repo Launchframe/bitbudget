@@ -10,6 +10,7 @@ import {
 } from "@/lib/wallet/server/config"
 import { consumeGrant, requireGrant } from "@/lib/wallet/server/grants"
 import { openCosignerShare } from "@/lib/wallet/server/spend-passphrase"
+import { repairShareCRecentlyVerified } from "@/lib/wallet/server/share-c-proof"
 import { promoteRecoveredCosigner } from "@/lib/wallet/server/share-repair"
 import type { WalletTestNetwork } from "@/lib/wallet/server/config"
 
@@ -135,6 +136,15 @@ export async function registrationVerify(userId: string, network: WalletTestNetw
   const grantId = kind === "recover" ? undefined : payload[1]
   const walletId = kind === "recover" ? payload[1] : payload[2]
   if (kind === "recover" && (!walletId || walletId !== extra.walletId)) throw new WalletError(400, "invalid-request")
+  if (kind === "recover" && walletId) {
+    const cosigner = await prisma.walletCosigner.findFirst({
+      where: { walletId },
+      select: { repairShareCVerifiedAt: true, repairExpiresAt: true, pendingShare: true },
+    })
+    if (!cosigner?.pendingShare || !repairShareCRecentlyVerified(cosigner.repairShareCVerifiedAt, cosigner.repairExpiresAt)) {
+      throw new WalletError(403, "share-c-rejected")
+    }
+  }
   if ((kind === "backup" || kind === "replace") && (!grantId || !walletId || walletId !== extra.walletId)) throw new WalletError(400, "invalid-request")
   if (kind === "backup") {
     if (!walletId || !extra.passphrase) throw new WalletError(409, "passphrase-required")
