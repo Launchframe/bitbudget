@@ -203,6 +203,8 @@ describe("processOneRecurringFundingRule", () => {
           grossUsd: 500,
         },
         nextRunAt: asOf,
+        monthDayKind: null,
+        monthDayValue: null,
       },
       asOf,
     )
@@ -235,6 +237,8 @@ describe("processOneRecurringFundingRule", () => {
           grossUsd: 500,
         },
         nextRunAt: asOf,
+        monthDayKind: null,
+        monthDayValue: null,
       },
       asOf,
     )

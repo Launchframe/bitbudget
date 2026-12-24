@@ -10,10 +10,12 @@ export function isE2eTestApiEnabled(): boolean {
   return true
 }
 
-/** When `E2E_API_TOKEN` is set, callers must send `x-e2e-api-token` with the same value. */
+/** When E2E APIs are enabled, `E2E_API_TOKEN` must be set and sent as `x-e2e-api-token`. */
 export function isE2eApiTokenValid(req: Request): boolean {
   const expected = process.env.E2E_API_TOKEN?.trim()
-  if (!expected) return true
+  if (!expected) {
+    return !isE2eTestApiEnabled()
+  }
   const provided = req.headers.get("x-e2e-api-token")?.trim()
   return provided === expected
 }

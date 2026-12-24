@@ -7,9 +7,20 @@ import {
   TX_SOURCE_IRREGULAR_INCOME,
   TX_SOURCE_PAYCHECK,
 } from "@/lib/constants"
+import {
+  calendarMonthKeyFromDate,
+  periodBoundsCalendarMonth,
+  serializeTransactionDateForClient,
+  transactionCalendarDay,
+} from "@/lib/transaction-dates"
 
 export function monthKeyFromDate(d: Date): string {
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`
+  return calendarMonthKeyFromDate(d)
+}
+
+function transactionMatchesMonthKey(date: Date, monthKey: string): boolean {
+  const cal = transactionCalendarDay(serializeTransactionDateForClient(date))
+  return cal.slice(0, 7) === monthKey
 }
 
 const SAVINGS_INFLOW_SOURCES = [
@@ -238,23 +249,24 @@ export async function envelopeBalancesForMonthBatch(
   if (envelopeIds.length === 0) return result
   for (const id of envelopeIds) result.set(id, 0)
 
-  const bounds = periodBoundsUtc(monthKey)
+  const bounds = periodBoundsCalendarMonth(monthKey)
   if (!bounds) return result
 
-  const rows = await prisma.transaction.groupBy({
-    by: ["envelopeId", "type"],
+  const detailRows = await prisma.transaction.findMany({
     where: {
       userId,
       envelopeId: { in: [...envelopeIds] },
       date: { gte: bounds.start, lt: bounds.end },
     },
-    _sum: { amount: true },
+    select: { envelopeId: true, type: true, amount: true, date: true },
   })
-  for (const row of rows) {
-    const cur = result.get(row.envelopeId) ?? 0
-    const sum = row._sum.amount != null ? Number(row._sum.amount) : 0
-    const delta = row.type === "credit" ? sum : -sum
-    result.set(row.envelopeId, cur + delta)
+
+  for (const row of detailRows) {
+    if (!transactionMatchesMonthKey(row.date, monthKey)) continue
+    const cur = result.get(row.envelopeId!) ?? 0
+    const amt = Number(row.amount)
+    const delta = row.type === "credit" ? amt : -amt
+    result.set(row.envelopeId!, cur + delta)
   }
   for (const [id, value] of result) {
     result.set(id, Math.round(value * 100) / 100)

@@ -1,21 +1,23 @@
-import nodemailer from "nodemailer"
 import { resolveEmailAppUrl } from "@/lib/app-url"
 import {
   type CommunicationEmailCategory,
   communicationPreferenceForCategory,
 } from "@/lib/communication-preferences"
+import {
+  EmailTransportUnavailableError,
+  getEmailTransport,
+  isProductionEmailDeployment,
+} from "@/lib/email-transport"
 
 const GMAIL_USER = process.env.GMAIL_USER
-const GMAIL_APP_PASSWORD = process.env.GMAIL_APP_PASSWORD
 
-function getTransport() {
-  if (GMAIL_USER && GMAIL_APP_PASSWORD) {
-    return nodemailer.createTransport({
-      service: "gmail",
-      auth: { user: GMAIL_USER, pass: GMAIL_APP_PASSWORD },
-    })
+function requireEmailTransport() {
+  const transport = getEmailTransport()
+  if (transport) return transport
+  if (isProductionEmailDeployment()) {
+    throw new EmailTransportUnavailableError()
   }
-  return null
+  throw new EmailTransportUnavailableError()
 }
 
 export async function sendNotificationEmailVerificationCode(email: string, code: string): Promise<void> {
@@ -31,20 +33,13 @@ export async function sendNotificationEmailVerificationCode(email: string, code:
     </div>
   `
 
-  const transport = getTransport()
-  if (transport) {
-    await transport.sendMail({
-      from: `BitBudget <${GMAIL_USER}>`,
-      to: email,
-      subject,
-      html,
-    })
-    return
-  }
-
-  console.log(`\n━━━ Notification email code for ${email} ━━━`)
-  console.log(`  Code: ${code}`)
-  console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`)
+  const transport = requireEmailTransport()
+  await transport.sendMail({
+    from: `BitBudget <${GMAIL_USER}>`,
+    to: email,
+    subject,
+    html,
+  })
 }
 
 export async function sendVerificationCode(email: string, code: string): Promise<void> {
@@ -60,20 +55,13 @@ export async function sendVerificationCode(email: string, code: string): Promise
     </div>
   `
 
-  const transport = getTransport()
-  if (transport) {
-    await transport.sendMail({
-      from: `BitBudget <${GMAIL_USER}>`,
-      to: email,
-      subject,
-      html,
-    })
-    return
-  }
-
-  console.log(`\n━━━ Verification Code for ${email} ━━━`)
-  console.log(`  Code: ${code}`)
-  console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`)
+  const transport = requireEmailTransport()
+  await transport.sendMail({
+    from: `BitBudget <${GMAIL_USER}>`,
+    to: email,
+    subject,
+    html,
+  })
 }
 
 export interface PreferenceEmailOptions {
@@ -117,7 +105,7 @@ function withEmailFooter(html: string, options?: PreferenceEmailOptions): string
 
 async function sendHtmlMail(to: string, subject: string, html: string, options?: PreferenceEmailOptions): Promise<boolean> {
   const htmlWithFooter = withEmailFooter(html, options)
-  const transport = getTransport()
+  const transport = getEmailTransport()
   if (transport && GMAIL_USER) {
     await transport.sendMail({
       from: `BitBudget <${GMAIL_USER}>`,

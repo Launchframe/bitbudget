@@ -425,7 +425,7 @@ export function getEnvelopeBalance(
   const monthTxns = getTransactionsForEnvelope(transactions, envelopeId, monthKey, genesisDateIso)
   const expenses = monthTxns.filter(t => t.type === "expense").reduce((sum, t) => sum + t.amount, 0)
   const credits = monthTxns.filter(t => t.type === "credit").reduce((sum, t) => sum + t.amount, 0)
-  return credits - expenses
+  return Math.round((credits - expenses) * 100) / 100
 }
 
 /**

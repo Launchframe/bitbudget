@@ -1,5 +1,6 @@
 import { prisma } from "./db"
 import { encryptFieldForUser } from "./server-encrypt"
+import { ServerEncryptionRequiredError } from "./server-encryption-required"
 
 export const HIGH_CONFIDENCE_THRESHOLD = 0.75
 
@@ -33,10 +34,22 @@ export async function routeTransaction(
     select: { publicKey: true },
   })
 
-  const encryptedPayee =
-    encryptFieldForUser(parsed.payee, user?.publicKey) ?? parsed.payee
-  const encryptedNotes =
-    encryptFieldForUser(parsed.notes, user?.publicKey) ?? parsed.notes ?? null
+  const encryptedPayee = encryptFieldForUser(parsed.payee, user?.publicKey)
+  if (!encryptedPayee) {
+    throw new ServerEncryptionRequiredError()
+  }
+  const encryptedNotes = parsed.notes
+    ? encryptFieldForUser(parsed.notes, user?.publicKey)
+    : null
+  if (parsed.notes && !encryptedNotes) {
+    throw new ServerEncryptionRequiredError()
+  }
+  const encryptedRawInput = parsed.rawInput
+    ? encryptFieldForUser(parsed.rawInput, user?.publicKey)
+    : null
+  if (parsed.rawInput && !encryptedRawInput) {
+    throw new ServerEncryptionRequiredError()
+  }
 
   const ledgerType = parsed.type === "credit" ? "credit" : "expense"
   const route = routeByConfidence(parsed.confidence)
@@ -84,7 +97,7 @@ export async function routeTransaction(
       notes: encryptedNotes,
       suggestedEnvelopeId: effectiveSuggestedEnvelopeId,
       confidence: parsed.confidence,
-      rawInput: parsed.rawInput,
+      rawInput: encryptedRawInput,
       tags: parsed.tags,
     },
   })

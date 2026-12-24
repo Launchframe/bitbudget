@@ -36,8 +36,14 @@ describe("isE2eApiTokenValid", () => {
     process.env = env
   })
 
-  it("allows any request when E2E_API_TOKEN is unset", () => {
-    process.env = { ...env, E2E_API_TOKEN: undefined }
+  it("rejects when E2E APIs are enabled but E2E_API_TOKEN is unset", () => {
+    process.env = { ...env, E2E_TEST: "true", E2E_API_TOKEN: undefined, VERCEL_ENV: undefined }
+    const req = new Request("http://localhost", { headers: {} })
+    expect(isE2eApiTokenValid(req)).toBe(false)
+  })
+
+  it("allows any request when E2E_API_TOKEN is unset and E2E APIs are disabled", () => {
+    process.env = { ...env, E2E_TEST: "false", E2E_API_TOKEN: undefined }
     const req = new Request("http://localhost", { headers: {} })
     expect(isE2eApiTokenValid(req)).toBe(true)
   })
