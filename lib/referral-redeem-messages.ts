@@ -16,6 +16,9 @@ export function referralRedeemErrorMessage(payload: ReferralRedeemErrorPayload):
   if (code === "self_referral") {
     return "You cannot use your own referral code."
   }
+  if (code === "identity_collision") {
+    return "This referral cannot be applied to an account that shares the same sign-in identity as the referrer."
+  }
   if (
     code === "expired" ||
     code === "exhausted" ||

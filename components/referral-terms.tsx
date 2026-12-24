@@ -25,7 +25,8 @@ export function ReferralTerms() {
           <p>
             <strong className="text-foreground">Referrer:</strong> Your first activated referral earns 3 months of
             premium; each additional activation adds 1 month. If you&apos;re on the free plan, bonus premium is capped
-            at 3 months total from now. Rewards apply when your friend connects their bank (first successful link).
+            at 3 months total from now. Gratis rewards are limited to eight successful activations per calendar month
+            (UTC). Rewards apply when your friend connects their bank (first successful link).
           </p>
           <p>
             <strong className="text-foreground">Friend:</strong> Connect your bank account to start your trial:{" "}

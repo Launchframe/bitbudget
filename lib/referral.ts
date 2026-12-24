@@ -2,6 +2,13 @@ import { randomBytes } from "crypto"
 import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/db"
 import { notifyReferralActivated } from "@/lib/notify"
+import {
+  clampReferralCodeInput,
+  REFERRER_MAX_GRATIS_REWARDS_PER_UTC_MONTH,
+  referralIdentityCollision,
+  utcMonthWindow,
+} from "@/lib/referral-abuse"
+import { computeReferrerPremiumGratisUntil } from "@/lib/referral-referrer-gratis"
 import { refereeTrialMonthsForReferrerSubscription, resolveEffectiveTier } from "@/lib/subscription"
 
 export const REFERRAL_USER_CODE_LENGTH = 8
@@ -102,7 +109,7 @@ export async function validateReferralCodeRow(
   rawCode: string,
   now: Date = new Date(),
 ): Promise<ValidateReferralCodeResult> {
-  const trimmed = rawCode.trim()
+  const trimmed = clampReferralCodeInput(rawCode)
   if (!trimmed) return { valid: false, reason: "empty" }
 
   const userNorm = normalizeReferralCodeInput(trimmed)
@@ -246,15 +253,39 @@ export async function redeemReferralCode(args: {
     }
   }
 
-  const refereeUser = await prisma.user.findUnique({
-    where: { id: args.refereeId },
-    select: { onboardingComplete: true, onboardingCompletedAt: true },
-  })
+  const [referrerUser, refereeUser] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: validation.codeRow.ownerId },
+      select: { email: true, nostrPubkey: true },
+    }),
+    prisma.user.findUnique({
+      where: { id: args.refereeId },
+      select: { onboardingComplete: true, onboardingCompletedAt: true, email: true, nostrPubkey: true },
+    }),
+  ])
+
   if (
+    referrerUser &&
     refereeUser &&
+    referralIdentityCollision(referrerUser, {
+      email: refereeUser.email,
+      nostrPubkey: refereeUser.nostrPubkey,
+    })
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      code: "identity_collision",
+      message: "This referral cannot be applied to an account linked to the same identity",
+    }
+  }
+
+  const refereeOnboarding = refereeUser
+  if (
+    refereeOnboarding &&
     !canRedeemReferralAsReferee({
-      onboardingComplete: refereeUser.onboardingComplete,
-      onboardingCompletedAt: refereeUser.onboardingCompletedAt,
+      onboardingComplete: refereeOnboarding.onboardingComplete,
+      onboardingCompletedAt: refereeOnboarding.onboardingCompletedAt,
       alreadyRedeemed: false,
       now,
     })
@@ -410,20 +441,30 @@ export async function activateReferral(
 
     result = { didActivate: true, refereeTrialMonths: trialMonths }
 
+    const { start: monthStart, end: monthEnd } = utcMonthWindow(now)
+    const gratisAlreadyThisMonth = await tx.referral.count({
+      where: {
+        referrerId: referral.referrerId,
+        status: "activated",
+        activatedAt: { gte: monthStart, lt: monthEnd },
+      },
+    })
+
+    if (gratisAlreadyThisMonth >= REFERRER_MAX_GRATIS_REWARDS_PER_UTC_MONTH) {
+      return
+    }
+
     const totalActivated = await tx.referral.count({
       where: { referrerId: referral.referrerId, status: "activated" },
     })
     const rewardMonths = totalActivated === 1 ? 3 : 1
 
-    const base =
-      referrer.premiumGratisUntil && referrer.premiumGratisUntil > now
-        ? referrer.premiumGratisUntil
-        : now
-    let newUntil = addMonthsUtc(base, rewardMonths)
-    if (referrer.subscriptionTier !== "premium") {
-      const cap = addMonthsUtc(now, 3)
-      if (newUntil > cap) newUntil = cap
-    }
+    const newUntil = computeReferrerPremiumGratisUntil({
+      subscriptionTier: referrer.subscriptionTier,
+      premiumGratisUntil: referrer.premiumGratisUntil,
+      now,
+      rewardMonths,
+    })
 
     await tx.user.update({
       where: { id: referral.referrerId },
