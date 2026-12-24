@@ -8,6 +8,11 @@ import type {
   AccountRuleCreate,
   AccountRuleUpdate,
 } from "@/lib/account-rules"
+import {
+  parseAccountRulePriority,
+  parseRuleActions,
+  parseRuleConditions,
+} from "@/lib/account-rules-schema"
 
 const VALID_TYPES: RuleType[] = [
   "payee_name",
@@ -98,8 +103,17 @@ export async function POST(req: NextRequest) {
   if (!b.trigger || !VALID_TRIGGERS.includes(b.trigger as RuleTrigger)) {
     return NextResponse.json({ error: "Invalid or missing trigger" }, { status: 400 })
   }
-  if (!Array.isArray(b.conditions) || !Array.isArray(b.actions)) {
-    return NextResponse.json({ error: "conditions and actions must be arrays" }, { status: 400 })
+  const conditions = parseRuleConditions(b.conditions)
+  if ("error" in conditions) {
+    return NextResponse.json({ error: conditions.error }, { status: 400 })
+  }
+  const actions = parseRuleActions(b.actions)
+  if ("error" in actions) {
+    return NextResponse.json({ error: actions.error }, { status: 400 })
+  }
+  const priority = parseAccountRulePriority(b.priority)
+  if (typeof priority !== "number") {
+    return NextResponse.json({ error: priority.error }, { status: 400 })
   }
 
   const row = await prisma.accountRule.create({
@@ -107,10 +121,10 @@ export async function POST(req: NextRequest) {
       userId: session.user.id,
       type: b.type,
       trigger: b.trigger,
-      priority: typeof b.priority === "number" ? b.priority : 0,
+      priority,
       enabled: b.enabled !== false,
-      conditions: b.conditions as unknown as Prisma.InputJsonValue,
-      actions: b.actions as unknown as Prisma.InputJsonValue,
+      conditions: conditions as unknown as Prisma.InputJsonValue,
+      actions: actions as unknown as Prisma.InputJsonValue,
       templateId: typeof b.templateId === "string" ? b.templateId : null,
     },
   })
@@ -144,12 +158,26 @@ export async function PATCH(req: NextRequest) {
 
   const updateData: Record<string, unknown> = {}
   if (typeof b.enabled === "boolean") updateData.enabled = b.enabled
-  if (typeof b.priority === "number") updateData.priority = b.priority
-  if (Array.isArray(b.conditions)) {
-    updateData.conditions = b.conditions as unknown as Prisma.InputJsonValue
+  if (b.priority !== undefined) {
+    const priority = parseAccountRulePriority(b.priority)
+    if (typeof priority !== "number") {
+      return NextResponse.json({ error: priority.error }, { status: 400 })
+    }
+    updateData.priority = priority
   }
-  if (Array.isArray(b.actions)) {
-    updateData.actions = b.actions as unknown as Prisma.InputJsonValue
+  if (b.conditions !== undefined) {
+    const conditions = parseRuleConditions(b.conditions)
+    if ("error" in conditions) {
+      return NextResponse.json({ error: conditions.error }, { status: 400 })
+    }
+    updateData.conditions = conditions as unknown as Prisma.InputJsonValue
+  }
+  if (b.actions !== undefined) {
+    const actions = parseRuleActions(b.actions)
+    if ("error" in actions) {
+      return NextResponse.json({ error: actions.error }, { status: 400 })
+    }
+    updateData.actions = actions as unknown as Prisma.InputJsonValue
   }
   if (b.trigger && VALID_TRIGGERS.includes(b.trigger as RuleTrigger)) {
     updateData.trigger = b.trigger
