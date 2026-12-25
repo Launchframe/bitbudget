@@ -24,12 +24,14 @@ import {
   type CachedAddress,
   type CachedTxId,
   addressKey,
+  claimLedgerImportTxid,
   getAddressesForWallet,
   hasImportedTxid,
   hasImportedTxidAnyWallet,
   putAddresses,
   putMeta,
   recordImportedTxid,
+  releaseLedgerImportClaim,
 } from "@/lib/wallets/xpub-cache"
 import { deriveAddress, parseExtendedKey } from "@/lib/wallets/xpub-derive"
 import type { StoredWallet } from "@/lib/wallets/xpub-store"
@@ -143,6 +145,11 @@ export function unixSecondsToIsoDate(unixSeconds: number): string {
 
 const SATS_PER_BTC = 100_000_000
 
+/** True when a USD/BTC price can fund a positive ledger `amount`. */
+export function isImportableBtcPriceUsd(price: number): boolean {
+  return typeof price === "number" && Number.isFinite(price) && price > 0
+}
+
 /**
  * Build a BitBudget transaction payload from a net wallet delta. Pure function;
  * unit-testable. Self-transfers (net === 0) should not call this — they are
@@ -152,9 +159,18 @@ export function buildTransactionPayload(input: BuildPayloadInput): BuildPayloadR
   if (input.netSats === 0) {
     throw new Error("Cannot build a transaction for a zero-delta tx (self-transfer)")
   }
+  if (!Number.isInteger(input.netSats)) {
+    throw new Error("netSats must be an integer")
+  }
+  if (!isImportableBtcPriceUsd(input.btcPriceOnDate)) {
+    throw new Error("btcPriceOnDate must be a finite number greater than zero")
+  }
   const sats = Math.abs(input.netSats)
   const btc = sats / SATS_PER_BTC
   const usd = btc * input.btcPriceOnDate
+  if (!Number.isFinite(usd) || usd <= 0) {
+    throw new Error("Computed USD amount must be positive")
+  }
   const date = unixSecondsToIsoDate(input.blockTime)
   const isCredit = input.netSats > 0
   const type: Transaction["type"] = isCredit ? "credit" : "expense"
@@ -489,15 +505,27 @@ export async function runSync(opts: RunSyncOptions): Promise<RunSyncResult> {
     }
     const date = unixSecondsToIsoDate(tx.status.block_time!)
     const price = opts.getPriceOnDate(date)
-    const payload = buildTransactionPayload({
-      netSats: net,
-      blockTime: tx.status.block_time!,
-      txid: tx.txid,
-      blockHeight,
-      wallet,
-      savingsEnvelopeId,
-      btcPriceOnDate: price,
-    })
+    if (!isImportableBtcPriceUsd(price)) {
+      // Cold price cache / NOOP provider — retry on a later sync.
+      continue
+    }
+    let payload: BuildPayloadResult
+    try {
+      payload = buildTransactionPayload({
+        netSats: net,
+        blockTime: tx.status.block_time!,
+        txid: tx.txid,
+        blockHeight,
+        wallet,
+        savingsEnvelopeId,
+        btcPriceOnDate: price,
+      })
+    } catch {
+      continue
+    }
+
+    const claim = await claimLedgerImportTxid(userId, wallet.id, tx.txid, blockHeight)
+    if (claim !== "claimed") continue
 
     const { txid: _omit1, blockHeight: _omit2, ...txnForApi } = payload
     void _omit1; void _omit2
@@ -505,11 +533,11 @@ export async function runSync(opts: RunSyncOptions): Promise<RunSyncResult> {
     try {
       serverId = await saveTransaction(txnForApi)
     } catch {
-      // Leave un-recorded so the next sync retries; do not poison the cache.
+      await releaseLedgerImportClaim(userId, wallet.id, tx.txid)
       continue
     }
     if (!serverId) {
-      // Leave un-recorded so the next sync retries; do not poison the cache.
+      await releaseLedgerImportClaim(userId, wallet.id, tx.txid)
       continue
     }
 

@@ -35,7 +35,7 @@
     "wallet:bridge:pack": "pnpm --dir wallet-bridge exec npm pack --offline --ignore-scripts --pack-destination ..",
     "wallet:bridge:probe": "node wallet-bridge/probe.mjs",
     "wallet:assets": "node scripts/build-wallet-asset-manifest.mjs",
-    "test:wallet": "vitest run lib/__tests__/wallet lib/__tests__/wallet-feature-host.test.tsx lib/__tests__/wallet-feature-preference.test.ts lib/__tests__/wallet-asset-cache.test.ts lib/__tests__/wallet-service-worker.test.ts",
+    "test:wallet": "vitest run lib/__tests__/wallet lib/__tests__/wallets lib/__tests__/wallet-feature-host.test.tsx lib/__tests__/wallet-feature-preference.test.ts lib/__tests__/wallet-asset-cache.test.ts lib/__tests__/wallet-service-worker.test.ts lib/__tests__/runway-need.test.ts lib/__tests__/runway-gap.test.ts",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "test:local": "pnpm build && pnpm lint && pnpm exec tsc --noEmit && pnpm test && pnpm test:e2e"
