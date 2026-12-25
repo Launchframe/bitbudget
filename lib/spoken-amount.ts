@@ -103,12 +103,25 @@ function parseAmountNumber(raw: string): number | null {
 }
 
 function looksLikeYear(n: number): boolean {
-  return Number.isInteger(n) && n >= 2000 && n <= 2039
+  return Number.isInteger(n) && n >= 1990 && n <= 2099
+}
+
+function looksLikeYearContext(text: string, index: number): boolean {
+  const before = text.slice(Math.max(0, index - 8), index).toLowerCase()
+  return /\b(?:in|on)\s*$/.test(before)
 }
 
 function looksLikeCardContext(text: string, index: number): boolean {
   const before = text.slice(Math.max(0, index - 24), index).toLowerCase()
   return /\bcard\s*$/.test(before) || /\bending\s+in\s*$/.test(before)
+}
+
+function looksLikeStandaloneDate(text: string, index: number, raw: string): boolean {
+  const start = Math.max(0, index - 6)
+  const slice = text.slice(start, index + raw.length + 12)
+  if (/\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/.test(slice)) return true
+  if (/\b20\d{2}-\d{2}-\d{2}\b/.test(slice)) return true
+  return false
 }
 
 function looksLikeDateSlash(text: string, matchIndex: number, raw: string): boolean {
@@ -141,13 +154,19 @@ function pushCandidate(
   if (looksLikeCardContext(text, index)) return
   if (looksLikeDateSlash(text, index, matched)) return
   if (insideIsoDate(text, index, matched)) return
-  if (Number.isInteger(amount) && looksLikeYear(amount) && !matched.includes("$")) return
+  if (looksLikeStandaloneDate(text, index, matched)) return
   if (
     Number.isInteger(amount) &&
-    amount >= 100 &&
+    looksLikeYear(amount) &&
     !matched.includes("$") &&
-    !/\bdollars?\b/i.test(matched) &&
-    matched.trim().length <= 4
+  (looksLikeYearContext(text, index) || insideIsoDate(text, index, matched))
+  ) {
+    return
+  }
+  if (
+    Number.isInteger(amount) &&
+    matched.replace(/,/g, "").length >= 4 &&
+    looksLikeCardContext(text, index)
   ) {
     return
   }
@@ -161,7 +180,7 @@ const SPOKEN_AMOUNT_CHUNK = `(?:${NUM_WORD}(?:\\s+${NUM_WORD}){0,4})`
 function amountMatchScore(m: AmountMatch): number {
   let score = 0
   if (m.matched.includes("$")) score += 1_000
-  if (/\d\.\d{2}/.test(m.matched)) score += 500
+  if (/\d\.\d{1,2}/.test(m.matched)) score += 500
   if (/\bdollars?\b/i.test(m.matched)) score += 250
   if (/\bcents?\b/i.test(m.matched)) score += 150
   if (/\bbucks?\b/i.test(m.matched)) score += 120
@@ -212,6 +231,21 @@ export function findAmountMatches(text: string): AmountMatch[] {
     pushCandidate(normalized, candidates, whole + cents / 100, m[0], m.index ?? 0)
   }
 
+  const numericDollarsCents = /\b(\d{1,4})\s+dollars?\s+(\d{1,2})\s+cents?\b/gi
+  for (const m of normalized.matchAll(numericDollarsCents)) {
+    const whole = parseAmountNumber(m[1]!)
+    const cents = parseAmountNumber(m[2]!)
+    if (whole == null || cents == null || cents >= 100) continue
+    pushCandidate(normalized, candidates, whole + cents / 100, m[0], m.index ?? 0)
+  }
+
+  const decimalDollars =
+    /\b(\d{1,4}\.\d{1})\s+dollars?\b/gi
+  for (const m of normalized.matchAll(decimalDollars)) {
+    const n = parseAmountNumber(m[1]!)
+    if (n != null) pushCandidate(normalized, candidates, n, m[0], m.index ?? 0)
+  }
+
   const intDollars =
     /\b(\d{1,4})\s+dollars?\b/gi
   for (const m of normalized.matchAll(intDollars)) {
@@ -243,20 +277,20 @@ export function findAmountMatches(text: string): AmountMatch[] {
     pushCandidate(normalized, candidates, dollars + centsPart / 100, m[0], m.index ?? 0)
   }
 
-  const bareDecimal = /\b(\d+\.\d{2})\b/g
+  const bareDecimal = /\b([\d,]+\.\d{1,2})\b/g
   for (const m of normalized.matchAll(bareDecimal)) {
     const n = parseAmountNumber(m[1]!)
     if (n != null) pushCandidate(normalized, candidates, n, m[0], m.index ?? 0)
   }
 
-  const trailingInt = /\b(\d{1,3})\s*$/g
+  const trailingInt = /\b([\d,]{1,7})\s*$/g
   for (const m of normalized.matchAll(trailingInt)) {
     const n = parseAmountNumber(m[1]!)
     if (n != null) pushCandidate(normalized, candidates, n, m[0], m.index ?? 0)
   }
 
   const midInt =
-    /\b(\d{1,3})\b(?=\s+(?:dollars?|bucks?|at|on|from)\b)/gi
+    /\b([\d,]{1,7})\b(?=\s+(?:dollars?|bucks?|cents?|at|on|from|lunch)\b)/gi
   for (const m of normalized.matchAll(midInt)) {
     const n = parseAmountNumber(m[1]!)
     if (n != null) pushCandidate(normalized, candidates, n, m[0], m.index ?? 0)
@@ -281,9 +315,12 @@ export function scrubAmountPhrasesFromText(text: string, amountMatch: AmountMatc
     .replace(/\$\s*[\d,]+(?:\.\d{1,2})?/g, " ")
     .replace(/\b[\d,]+\.\d{2}\s*(?:USD|dollars?)\b/gi, " ")
     .replace(new RegExp(`\\b${SPOKEN_AMOUNT_CHUNK}\\s+dollars?\\b`, "gi"), " ")
+    .replace(/\b\d{1,4}\s+dollars?\s+\d{1,2}\s+cents?\b/gi, " ")
+    .replace(/\b\d{1,4}\.\d{1}\s+dollars?\b/gi, " ")
     .replace(/\b\d{1,4}\s+dollars?\b/gi, " ")
     .replace(/\b\d{1,4}\s+bucks?\b/gi, " ")
-    .replace(/\b\d+\.\d{2}\b/g, " ")
+    .replace(/\b[\d,]+\.\d{1,2}\b/g, " ")
+    .replace(/\b[\d,]{1,7}\b(?=\s*$)/g, " ")
     .replace(/\s+/g, " ")
     .trim()
 }

@@ -61,7 +61,7 @@ describe("POST /api/webhooks/inbound-email third-party AI opt-in", () => {
     fetchSpy = vi.fn()
     vi.stubGlobal("fetch", fetchSpy)
     delete process.env.SENDGRID_INBOUND_WEBHOOK_PUBLIC_KEY
-    process.env.NODE_ENV = "test"
+    vi.stubEnv("NODE_ENV", "test")
     userFindFirst.mockResolvedValue({ id: "user_inbound", email: "sender@merchant.com" })
     userFindUnique.mockImplementation(async (args: { select?: { thirdPartyAiReceiptParsingEnabled?: boolean } }) => {
       if (args.select?.thirdPartyAiReceiptParsingEnabled !== undefined) {
@@ -74,6 +74,7 @@ describe("POST /api/webhooks/inbound-email third-party AI opt-in", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
     if (prevKey !== undefined) process.env.SENDGRID_INBOUND_WEBHOOK_PUBLIC_KEY = prevKey
     else delete process.env.SENDGRID_INBOUND_WEBHOOK_PUBLIC_KEY
   })

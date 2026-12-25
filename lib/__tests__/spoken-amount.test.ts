@@ -26,4 +26,49 @@ describe("extractBestAmountMatch — voice phrasing", () => {
   it("does not treat ISO date fragments as amounts", () => {
     expect(extractBestAmountMatch("purchase on 2026-01-02")).toBeNull()
   })
+
+  it.each([
+    ["groceries 120", 120],
+    ["costco 250", 250],
+    ["rent 1200", 1200],
+    ["target 1,234.56", 1234.56],
+    ["uber 18.5", 18.5],
+    ["paid 3.5 dollars", 3.5],
+    ["12 dollars 50 cents lunch", 12.5],
+  ])("%s -> %s", (phrase, amount) => {
+    expect(extractBestAmountMatch(phrase)?.amount).toBe(amount)
+  })
+
+  it.each([
+    "card 1234",
+    "ending in 4321",
+    "12/22/2026",
+    "2026-12-22",
+    "trip in 2026",
+    "payment on 1999",
+  ])("rejects non-amount: %s", (phrase) => {
+    expect(extractBestAmountMatch(phrase)).toBeNull()
+  })
+})
+
+describe("extractBestAmountMatch — payee scrubbing via parser", () => {
+  it("leaves merchant after dollars+cents phrase", async () => {
+    const { parseVoiceTranscriptLocal } = await import("@/lib/voice-transcript-parser")
+    const parsed = parseVoiceTranscriptLocal("12 dollars 50 cents lunch", {
+      clientToday: "2026-08-01",
+      envelopes: [],
+    })
+    expect(parsed.amount).toBe(12.5)
+    expect(parsed.payee.toLowerCase()).toBe("lunch")
+  })
+
+  it("leaves merchant after comma-separated decimal", async () => {
+    const { parseVoiceTranscriptLocal } = await import("@/lib/voice-transcript-parser")
+    const parsed = parseVoiceTranscriptLocal("target 1,234.56", {
+      clientToday: "2026-08-01",
+      envelopes: [],
+    })
+    expect(parsed.amount).toBe(1234.56)
+    expect(parsed.payee.toLowerCase()).toBe("target")
+  })
 })

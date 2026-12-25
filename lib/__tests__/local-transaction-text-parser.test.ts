@@ -31,10 +31,22 @@ describe("parseLocalTransactionText — bank alerts", () => {
     expect(out?.payee.toUpperCase()).toBe("APPLE.COM/BILL")
   })
 
-  it("strips trailing posted status", () => {
-    const out = parseLocalTransactionText("Debit $8.00 from TST* TACO SHOP posted")
-    expect(out?.payee.toLowerCase()).toContain("taco shop")
-    expect(out?.payee.toLowerCase()).not.toContain("posted")
+  it.each([
+    "Debit $8.00 from TST* TACO SHOP posted",
+    "$8.00 from TST* TACO SHOP posted",
+  ])("parses TST* merchant from bank alert: %s", (alert) => {
+    const out = parseLocalTransactionText(alert)
+    expect(out?.amount).toBe(8)
+    expect(out?.payee.toLowerCase()).toBe("taco shop")
+  })
+
+  it("parses credited payroll with date and account boilerplate", () => {
+    const out = parseLocalTransactionText(
+      "Your account was credited $1,200.00 by PAYROLL ACME on 12/24/2026",
+    )
+    expect(out?.amount).toBe(1200)
+    expect(out?.payee.toLowerCase()).toBe("payroll acme")
+    expect(out?.date).toBe("2026-12-24")
   })
 })
 

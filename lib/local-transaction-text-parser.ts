@@ -96,13 +96,15 @@ function stripPayeeDates(raw: string): string {
 
 function cleanPayeeCandidate(raw: string): string {
   let s = raw.trim()
-  s = s.replace(/^\s*(?:at|by)\s+/i, "")
+  s = s.replace(/^\s*(?:at|by|from)\s+/i, "")
+  s = s.replace(/\b(?:your|account|was)\b/gi, " ")
   s = s.replace(/\s+/g, " ")
   s = s.replace(/[|•·]+/g, " ")
   s = stripPayeeDates(s)
   const stop = s.search(PAYEE_TAIL_STOP)
   if (stop > 0) s = s.slice(0, stop).trim()
   s = s.replace(/\b(?:posted|pending|authorized)\s*$/i, "").trim()
+  s = s.replace(/\s+\bon\s*$/i, "").trim()
   s = s.replace(/\b(?:today|yesterday|tomorrow)\b/gi, " ").trim()
   s = stripStatementNoise(stripStatementPrefixes(s))
   s = expandMerchantAbbreviations(s)
@@ -117,12 +119,12 @@ const PAYEE_TAIL =
 
 const PAYEE_PATTERNS: RegExp[] = [
   /\bcredited\s+.*?\s+by\s+(.+)/i,
-  /\bpurchase\s+\$[\d,.]+\s+(.+)/i,
-  /\$\s*[\d,.]+\s+(.+)/i,
-  /\bat\s+(.+)/i,
-  /\bfrom\s+(?!tst\*|your\b)(.+)/i,
+  /\bfrom\s+(?!your\b)(.+)/i,
   /\bpurchase\s+at\s+(.+)/i,
   /\bspent\s+(?:\$?[\d,.]+\s+)?at\s+(.+)/i,
+  /\bat\s+(.+)/i,
+  /\bpurchase\s+\$[\d,.]+\s+(.+)/i,
+  /\$\s*[\d,.]+\s+(?!by\s)(?!from\s)(.+)/i,
   /\bmerchant\s*:?\s*(.+)/i,
   /\bto\s+(.+)/i,
 ]
@@ -143,9 +145,10 @@ export function extractPayeeFromText(
   const amountScrubbed = scrubAmountPhrasesFromText(normalized, amountMatch ?? null)
 
   for (const re of PAYEE_PATTERNS) {
-    const m = amountScrubbed.match(re)
+    const m = normalized.match(re)
     if (m?.[1]) {
-      const candidate = cleanPayeeCandidate(trimPayeeCapture(m[1]))
+      const capture = scrubAmountPhrasesFromText(trimPayeeCapture(m[1]), null)
+      const candidate = cleanPayeeCandidate(capture)
       if (candidate.length >= 2) return candidate
     }
   }
