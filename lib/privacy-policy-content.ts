@@ -3,7 +3,7 @@
  * Update this file when networking, storage, or third-party integrations change.
  */
 
-export const PRIVACY_POLICY_LAST_UPDATED = "December 24, 2025"
+export const PRIVACY_POLICY_LAST_UPDATED = "December 24, 2026"
 
 export const PRIVACY_POLICY_INTRO =
   "BitBudget is envelope budgeting software with client-side encryption for sensitive text fields. This policy describes what the app actually stores, what leaves your browser, and which third parties can receive data when you use optional features."
