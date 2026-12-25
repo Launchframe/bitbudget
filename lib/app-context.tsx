@@ -478,6 +478,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const txnSyncSeqRef = useRef(0)
   /** After first `getRemainingCached` (or full `getAllCached` on unlock), skip re-reading entire older IDB on later refreshes. */
   const fullIdbHydratedRef = useRef(false)
+  /** Per signed-in user: legacy payee alias migration already ran this session. */
+  const legacyAliasMigrateDoneForUserRef = useRef<string | null>(null)
+  const legacyAliasMigrateInFlightRef = useRef<Promise<void> | null>(null)
   const [encryption, setEncryption] = useState<EncryptionState>({
     ready: false,
     needsPinUnlock: false,
@@ -944,6 +947,34 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
     }
   }, [])
 
+  const runLegacyPayeeAliasMigrationOnce = useCallback(async () => {
+    const uid = currentUserIdRef.current
+    const key = privacyKeyRef.current
+    if (!uid || !key || pendingLockedRef.current) return
+    if (legacyAliasMigrateDoneForUserRef.current === uid) return
+    if (legacyAliasMigrateInFlightRef.current) {
+      await legacyAliasMigrateInFlightRef.current
+      return
+    }
+
+    const migration = migrateLegacyPayeeAliasesOnUnlock({
+      encryptForStorage: async (plaintext: string) => {
+        if (!publicKeyRef.current || !plaintext) return plaintext
+        return encryptFieldAsymmetric(plaintext, publicKeyRef.current)
+      },
+      withPrivacyKey: async (fn) => fn(key),
+    })
+      .then(() => {
+        legacyAliasMigrateDoneForUserRef.current = uid
+      })
+      .finally(() => {
+        legacyAliasMigrateInFlightRef.current = null
+      })
+
+    legacyAliasMigrateInFlightRef.current = migration
+    await migration
+  }, [])
+
   const unlockWithKey = useCallback((key: Uint8Array) => {
     privacyKeyRef.current = key
     applyPrivacyKey(key, publicKeyRef)
@@ -974,15 +1005,9 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
         }
       }
       await refreshData()
-      await migrateLegacyPayeeAliasesOnUnlock({
-        encryptForStorage: async (plaintext: string) => {
-          if (!publicKeyRef.current || !plaintext) return plaintext
-          return encryptFieldAsymmetric(plaintext, publicKeyRef.current)
-        },
-        withPrivacyKey: async (fn) => fn(key),
-      })
+      await runLegacyPayeeAliasMigrationOnce()
     })()
-  }, [refreshData])
+  }, [refreshData, runLegacyPayeeAliasMigrationOnce])
 
   useEffect(() => {
     if (!mounted.current) {
@@ -1008,9 +1033,12 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
         }
         setTxnLoadPhase("recent")
         await refreshData()
+        if (privacyKeyRef.current && !pendingLockedRef.current) {
+          await runLegacyPayeeAliasMigrationOnce()
+        }
       })()
     }
-  }, [initEncryption, refreshData])
+  }, [initEncryption, refreshData, runLegacyPayeeAliasMigrationOnce])
 
   const navigateTo = useCallback((page: PageId, envelopeId?: string, opts?: { highlightTxnId?: string; envelopeFilter?: string; openAllocations?: boolean }) => {
     const targetPage = page === "envelopes" && opts?.openAllocations ? "envelope-allocations" : page
@@ -1632,6 +1660,7 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
     pendingLockedRef.current = true
     privacyKeyRef.current = null
     publicKeyRef.current = null
+    legacyAliasMigrateDoneForUserRef.current = null
     fullIdbHydratedRef.current = false
     setState((prev) => ({ ...prev, transactions: [] }))
     setTxnLoadPhase("init")
@@ -1676,6 +1705,7 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
     privacyKeyRef.current = null
     publicKeyRef.current = null
     currentUserIdRef.current = null
+    legacyAliasMigrateDoneForUserRef.current = null
     fullIdbHydratedRef.current = false
     setCurrentUserId(null)
     setMemoTransactionCount(null)
