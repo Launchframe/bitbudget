@@ -57,6 +57,6 @@ describe("PlaidInTransitDisclosure", () => {
     expect(text).toMatch(/cleartext/i)
     expect(text).toMatch(/TLS/i)
     expect(text).toMatch(/public key/i)
-    expect(text).toMatch(/never stores Plaid cleartext on disk/i)
+    expect(text).toMatch(/encrypted transaction tables/i)
   })
 })

@@ -81,19 +81,20 @@ describe("ingestNotificationAlert", () => {
     if (!out.ok) expect(out.status).toBe(413)
   })
 
-  it("returns 503 when OPENAI_API_KEY is unset", async () => {
+  it("parses locally when OPENAI_API_KEY is unset", async () => {
     const prev = process.env.OPENAI_API_KEY
     delete process.env.OPENAI_API_KEY
+  vi.mocked(parseBankAlertText).mockResolvedValue({
+      payee: "Coffee",
+      amount: 5,
+      date: "2026-05-27",
+    })
     try {
-      const out = await ingestNotificationAlert("u1", { text: "Debit $5" })
-      expect(out).toEqual({
-        ok: false,
-        status: 503,
-        error: "Service unavailable",
-        message: "Alert parsing is not configured on this server.",
-      })
+      const out = await ingestNotificationAlert("u1", { text: "Debit $5 at Coffee" })
+      expect(out).toEqual({ ok: true, route: "pending", id: "pend_1" })
     } finally {
       if (prev !== undefined) process.env.OPENAI_API_KEY = prev
+      else delete process.env.OPENAI_API_KEY
     }
   })
 

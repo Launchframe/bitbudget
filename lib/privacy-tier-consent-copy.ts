@@ -15,13 +15,13 @@ export const PRIVACY_TIER_CONSENT_OPTIONS: ReadonlyArray<{
     title: "Full End-to-End Encrypted",
     subtitle: "Maximum Privacy",
     tradeOff:
-      "All transaction names, notes, amounts, dates, tags, envelopes, and plans are encrypted on your device in isolated ciphertext-only tables with synthetic timestamps and random IDs. Reports, balances, and recurring entries run in your browser. Server-generated email digests and reports are disabled.",
+      "Payees, notes, amounts, and dates are stored in encrypted transaction payload records the server cannot read. Envelope names and budget settings remain server-readable so the app can sync structure. Reports, balances, and recurring automation run in your browser. Server-generated transaction email digests are disabled.",
   },
   {
     tier: PRIVACY_TIER_STANDARD,
     title: "Standard Privacy",
     subtitle: "Automated Convenience",
     tradeOff:
-      "All names, notes, and financial plans are encrypted on your device. Amounts and dates remain readable by BitBudget servers so we can run automatic monthly rollovers, background recurring entries, and server reports for you.",
+      "Payees, notes, and encrypted financial plans stay client-encrypted. Amounts and dates remain readable by BitBudget servers so we can run automatic monthly rollovers, background recurring entries, and server reports for you.",
   },
 ]

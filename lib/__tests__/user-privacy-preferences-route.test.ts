@@ -53,7 +53,7 @@ describe("PATCH /api/user/privacy-preferences", () => {
     vi.mocked(prisma.user.update).mockResolvedValue({
       privacyTier: "full_e2ee",
       privacyTierConsentedAt: consentedAt,
-      aiParsingEnabled: false,
+      thirdPartyAiReceiptParsingEnabled: false,
     } as never)
 
     const res = await PATCH(
@@ -68,7 +68,7 @@ describe("PATCH /api/user/privacy-preferences", () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.privacyTier).toBe("full_e2ee")
-    expect(body.aiParsingEnabled).toBe(false)
+    expect(body.thirdPartyAiReceiptParsingEnabled).toBe(false)
     expect(body.privacyTierConsentedAt).toBe(consentedAt.toISOString())
 
     expect(prisma.user.update).toHaveBeenCalledWith({
@@ -80,39 +80,39 @@ describe("PATCH /api/user/privacy-preferences", () => {
       select: expect.objectContaining({
         privacyTier: true,
         privacyTierConsentedAt: true,
-        aiParsingEnabled: true,
+        thirdPartyAiReceiptParsingEnabled: true,
       }),
     })
   })
 
-  it("optionally updates aiParsingEnabled when provided", async () => {
+  it("optionally updates thirdPartyAiReceiptParsingEnabled when provided", async () => {
     vi.mocked(prisma.user.update).mockResolvedValue({
       privacyTier: "standard",
       privacyTierConsentedAt: new Date(),
-      aiParsingEnabled: true,
+      thirdPartyAiReceiptParsingEnabled: true,
     } as never)
 
     const res = await PATCH(
       new Request("http://localhost/api/user/privacy-preferences", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ privacyTier: "standard", aiParsingEnabled: true }),
+        body: JSON.stringify({ thirdPartyAiReceiptParsingEnabled: true }),
       }) as never,
     )
     expect(res.status).toBe(200)
     expect(prisma.user.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ aiParsingEnabled: true }),
+        data: expect.objectContaining({ thirdPartyAiReceiptParsingEnabled: true }),
       }),
     )
   })
 
-  it("rejects non-boolean aiParsingEnabled", async () => {
+  it("rejects non-boolean thirdPartyAiReceiptParsingEnabled", async () => {
     const res = await PATCH(
       new Request("http://localhost/api/user/privacy-preferences", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ privacyTier: "standard", aiParsingEnabled: "yes" }),
+        body: JSON.stringify({ thirdPartyAiReceiptParsingEnabled: "yes" }),
       }) as never,
     )
     expect(res.status).toBe(400)

@@ -5,7 +5,7 @@ export const USER_SETTINGS_BOOLEAN_FIELDS = [
   "opportunityCostEnabled",
   "setupGuideDismissed",
   "setupGuideShowOnDashboard",
-  "aiParsingEnabled",
+  "thirdPartyAiReceiptParsingEnabled",
 ] as const
 
 /** ISO date-time string or null for setup guide snooze (normalized to Date on write). */

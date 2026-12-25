@@ -15,32 +15,22 @@ vi.mock("@/lib/db", () => ({
 
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
-import { POST as voicePost } from "@/app/api/voice/parse/route"
 import { POST as receiptPost } from "@/app/api/receipts/scan/route"
+import { THIRD_PARTY_AI_RECEIPT_BLOCKED_MESSAGE } from "@/lib/third-party-ai-policy"
 
-describe("AI parsing opt-in gate", () => {
+describe("third-party AI receipt opt-in gate", () => {
   const userId = "user_ai_gate"
 
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(auth).mockResolvedValue({ user: { id: userId } } as never)
-    vi.mocked(prisma.user.findUnique).mockResolvedValue({ aiParsingEnabled: false } as never)
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      thirdPartyAiReceiptParsingEnabled: false,
+    } as never)
+    delete process.env.E2E_TEST
   })
 
-  it("returns 403 on voice parse when aiParsingEnabled is false", async () => {
-    const res = await voicePost(
-      new Request("http://localhost/api/voice/parse", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ transcript: "spent twenty dollars at coffee shop" }),
-      }) as never,
-    )
-    expect(res.status).toBe(403)
-    const body = await res.json()
-    expect(body.error).toMatch(/Optional AI receipt/i)
-  })
-
-  it("returns 403 on receipt scan multipart when aiParsingEnabled is false", async () => {
+  it("returns 403 on receipt scan multipart when thirdPartyAiReceiptParsingEnabled is false", async () => {
     const form = new FormData()
     const jpeg = new Uint8Array(16)
     jpeg[0] = 0xff
@@ -54,6 +44,6 @@ describe("AI parsing opt-in gate", () => {
     )
     expect(res.status).toBe(403)
     const body = await res.json()
-    expect(body.error).toMatch(/Optional AI receipt/i)
+    expect(body.error).toBe(THIRD_PARTY_AI_RECEIPT_BLOCKED_MESSAGE)
   })
 })

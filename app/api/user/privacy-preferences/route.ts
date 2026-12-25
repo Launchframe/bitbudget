@@ -5,7 +5,14 @@ import { isPrivacyTier } from "@/lib/privacy-tier"
 
 type PrivacyPreferencesBody = {
   privacyTier?: unknown
+  thirdPartyAiReceiptParsingEnabled?: unknown
+  /** @deprecated alias — use thirdPartyAiReceiptParsingEnabled */
   aiParsingEnabled?: unknown
+}
+
+function parsePrivacyPreferencesBody(raw: unknown): PrivacyPreferencesBody | null {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null
+  return raw as PrivacyPreferencesBody
 }
 
 export async function PATCH(req: NextRequest) {
@@ -14,15 +21,25 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
 
-  let body: PrivacyPreferencesBody
+  let parsed: unknown
   try {
-    body = (await req.json()) as PrivacyPreferencesBody
+    parsed = await req.json()
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 })
   }
 
+  const body = parsePrivacyPreferencesBody(parsed)
+  if (!body) {
+    return NextResponse.json({ error: "Request body must be a JSON object" }, { status: 400 })
+  }
+
+  const aiOptInRaw =
+    body.thirdPartyAiReceiptParsingEnabled !== undefined
+      ? body.thirdPartyAiReceiptParsingEnabled
+      : body.aiParsingEnabled
+
   const hasTier = body.privacyTier !== undefined
-  const hasAi = body.aiParsingEnabled !== undefined
+  const hasAi = aiOptInRaw !== undefined
 
   if (!hasTier && !hasAi) {
     return NextResponse.json({ error: "No privacy preferences to update" }, { status: 400 })
@@ -32,21 +49,24 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "Invalid privacyTier" }, { status: 400 })
   }
 
-  if (body.aiParsingEnabled !== undefined && typeof body.aiParsingEnabled !== "boolean") {
-    return NextResponse.json({ error: "aiParsingEnabled must be a boolean" }, { status: 400 })
+  if (aiOptInRaw !== undefined && typeof aiOptInRaw !== "boolean") {
+    return NextResponse.json(
+      { error: "thirdPartyAiReceiptParsingEnabled must be a boolean" },
+      { status: 400 },
+    )
   }
 
   const data: {
     privacyTier?: string
     privacyTierConsentedAt?: Date
-    aiParsingEnabled?: boolean
+    thirdPartyAiReceiptParsingEnabled?: boolean
   } = {}
   if (hasTier) {
     data.privacyTier = body.privacyTier as string
     data.privacyTierConsentedAt = new Date()
   }
   if (hasAi) {
-    data.aiParsingEnabled = body.aiParsingEnabled as boolean
+    data.thirdPartyAiReceiptParsingEnabled = aiOptInRaw as boolean
   }
 
   const updated = await prisma.user.update({
@@ -55,13 +75,13 @@ export async function PATCH(req: NextRequest) {
     select: {
       privacyTier: true,
       privacyTierConsentedAt: true,
-      aiParsingEnabled: true,
+      thirdPartyAiReceiptParsingEnabled: true,
     },
   })
 
   return NextResponse.json({
     privacyTier: updated.privacyTier,
     privacyTierConsentedAt: updated.privacyTierConsentedAt?.toISOString() ?? null,
-    aiParsingEnabled: updated.aiParsingEnabled,
+    thirdPartyAiReceiptParsingEnabled: updated.thirdPartyAiReceiptParsingEnabled,
   })
 }

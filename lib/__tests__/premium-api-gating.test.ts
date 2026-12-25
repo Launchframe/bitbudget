@@ -8,8 +8,8 @@ const requirePremiumMock = vi.fn()
 vi.mock("@/lib/auth", () => ({ auth: () => authMock() }))
 vi.mock("@/lib/db", () => ({
   prisma: {
-    user: { findUnique: vi.fn().mockResolvedValue({ aiParsingEnabled: true }) },
-    envelope: { findMany: vi.fn().mockResolvedValue([]) },
+    user: { findUnique: vi.fn().mockResolvedValue({ thirdPartyAiReceiptParsingEnabled: true }) },
+    envelope: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn() },
   },
 }))
 vi.mock("@/lib/subscription", async (importOriginal) => {

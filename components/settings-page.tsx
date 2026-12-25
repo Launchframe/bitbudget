@@ -111,8 +111,8 @@ export function SettingsPage() {
     ? state.transactions.length
     : Math.max(state.transactions.length, memoTransactionCount ?? 0)
   const [editingIncome, setEditingIncome] = useState(false)
-  const [aiParsingEnabled, setAiParsingEnabled] = useState(false)
-  const [aiParsingSaving, setAiParsingSaving] = useState(false)
+  const [thirdPartyAiReceiptParsingEnabled, setThirdPartyAiReceiptParsingEnabled] = useState(false)
+  const [thirdPartyAiSaving, setThirdPartyAiSaving] = useState(false)
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => settingsTabFromLocationHash() ?? "general")
 
   useEffect(() => {
@@ -121,9 +121,9 @@ export function SettingsPage() {
       try {
         const res = await fetch("/api/user/settings")
         if (!res.ok) return
-        const body = (await res.json()) as { aiParsingEnabled?: boolean }
+        const body = (await res.json()) as { thirdPartyAiReceiptParsingEnabled?: boolean }
         if (!cancelled) {
-          setAiParsingEnabled(body.aiParsingEnabled === true)
+          setThirdPartyAiReceiptParsingEnabled(body.thirdPartyAiReceiptParsingEnabled === true)
         }
       } catch {
         /* ignore */
@@ -134,25 +134,25 @@ export function SettingsPage() {
     }
   }, [])
 
-  const saveAiParsingEnabled = useCallback(async (enabled: boolean) => {
-    setAiParsingSaving(true)
-    const prev = aiParsingEnabled
-    setAiParsingEnabled(enabled)
+  const saveThirdPartyAiReceiptParsing = useCallback(async (enabled: boolean) => {
+    setThirdPartyAiSaving(true)
+    const prev = thirdPartyAiReceiptParsingEnabled
+    setThirdPartyAiReceiptParsingEnabled(enabled)
     try {
       const res = await fetch("/api/user/privacy-preferences", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ aiParsingEnabled: enabled }),
+        body: JSON.stringify({ thirdPartyAiReceiptParsingEnabled: enabled }),
       })
       if (!res.ok) {
-        setAiParsingEnabled(prev)
+        setThirdPartyAiReceiptParsingEnabled(prev)
       }
     } catch {
-      setAiParsingEnabled(prev)
+      setThirdPartyAiReceiptParsingEnabled(prev)
     } finally {
-      setAiParsingSaving(false)
+      setThirdPartyAiSaving(false)
     }
-  }, [aiParsingEnabled])
+  }, [thirdPartyAiReceiptParsingEnabled])
 
   const selectSettingsTab = useCallback((tab: SettingsTab, mode: "push" | "replace" = "push") => {
     setSettingsTab(tab)
@@ -955,18 +955,18 @@ export function SettingsPage() {
       <div className="p-6 bg-[#0D0D0D] rounded-2xl">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h3 className="text-lg font-semibold text-foreground">Optional AI receipt &amp; voice parsing</h3>
+            <h3 className="text-lg font-semibold text-foreground">Optional third-party AI receipt parsing</h3>
             <p className="text-sm text-muted-foreground mt-2">
-              Off by default. When enabled, receipt photos and voice transcripts may be sent to our AI
-              provider to suggest payee, amount, and envelope — separate from your privacy tier and bank
-              linking.
+              Off by default. When enabled, receipt photos and emailed receipt text may be sent to OpenAI
+              for extraction. Voice entry and bank alerts are always parsed locally on our servers — not
+              sent to OpenAI. Separate from your privacy tier and bank linking.
             </p>
           </div>
           <Switch
-            checked={aiParsingEnabled}
-            disabled={aiParsingSaving}
-            onCheckedChange={(checked) => void saveAiParsingEnabled(checked)}
-            aria-label="Enable optional AI receipt and voice parsing"
+            checked={thirdPartyAiReceiptParsingEnabled}
+            disabled={thirdPartyAiSaving}
+            onCheckedChange={(checked) => void saveThirdPartyAiReceiptParsing(checked)}
+            aria-label="Enable optional third-party AI receipt parsing"
           />
         </div>
       </div>

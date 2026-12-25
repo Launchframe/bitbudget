@@ -23,14 +23,15 @@ export function PlaidInTransitDisclosure({ privacyTier, variant = "banner" }: Pr
         {fullE2ee ? (
           <>
             {" "}
-            With Full End-to-End Encryption enabled, BitBudget seals that data to your public key in
-            memory and <strong className="text-foreground">never stores Plaid cleartext on disk</strong>.
+            With Full End-to-End Encryption enabled, that data is encrypted to your public key for
+            storage in encrypted transaction tables — not kept as readable payee or amount columns on
+            the server.
           </>
         ) : (
           <>
             {" "}
-            Under Standard Privacy, amounts and dates may be stored in server-readable form after import
-            according to your tier settings.
+            Under Standard Privacy, imported amounts and dates may remain server-readable after sync
+            so automated server features can run.
           </>
         )}
       </p>

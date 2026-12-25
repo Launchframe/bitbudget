@@ -25,7 +25,7 @@ import {
   resolvePremiumRenewalPromptForUser,
 } from "@/lib/premium-renewal-server"
 import { validateDecimal12_2, validateDecimal4_2Positive } from "@/lib/decimal-validation"
-import { isPrivacyTier } from "@/lib/privacy-tier"
+import { privacyTierPutBlockedResponse } from "@/lib/privacy-tier-settings"
 import { booleanSettingsFieldError, setupGuideSnoozedUntilError } from "@/lib/user-settings-validation"
 
 /** JSON body for PUT: only these keys are read; extra keys are ignored. */
@@ -56,7 +56,7 @@ type UserSettingsPutBody = Partial<{
   setupGuideDismissed: boolean
   setupGuideShowOnDashboard: boolean
   privacyTier: string
-  aiParsingEnabled: boolean
+  thirdPartyAiReceiptParsingEnabled: boolean
 }>
 
 const ALLOWED_PAY_CADENCES = new Set([
@@ -102,7 +102,7 @@ const ALLOWED_SETTINGS_PUT_FIELDS = [
   "setupGuideDismissed",
   "setupGuideShowOnDashboard",
   "privacyTier",
-  "aiParsingEnabled",
+  "thirdPartyAiReceiptParsingEnabled",
 ] as const satisfies readonly (keyof UserSettingsPutBody)[]
 
 const userSettingsSelect = {
@@ -140,7 +140,7 @@ const userSettingsSelect = {
   role: true,
   privacyTier: true,
   privacyTierConsentedAt: true,
-  aiParsingEnabled: true,
+  thirdPartyAiReceiptParsingEnabled: true,
   premiumGratisUntil: true,
   premiumTrialUntil: true,
   premiumMembershipUntil: true,
@@ -446,8 +446,9 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ error: booleanFieldError }, { status: 400 })
   }
 
-  if (body.privacyTier !== undefined && !isPrivacyTier(body.privacyTier)) {
-    return NextResponse.json({ error: "Invalid privacyTier" }, { status: 400 })
+  if (body.privacyTier !== undefined) {
+    const tierBlock = await privacyTierPutBlockedResponse(userId, body.privacyTier)
+    if (tierBlock) return tierBlock
   }
 
   // Never allow encryptedPrivacyKey / privacyKeySalt via this route — use POST /api/user/encryption
@@ -501,11 +502,6 @@ export async function PUT(req: NextRequest) {
       const rawSnooze = body.setupGuideSnoozedUntil
       data.setupGuideSnoozedUntil =
         rawSnooze === null ? null : new Date(rawSnooze as string)
-      continue
-    }
-    if (field === "privacyTier") {
-      data.privacyTier = body.privacyTier
-      data.privacyTierConsentedAt = new Date()
       continue
     }
     data[field] = body[field]

@@ -12,13 +12,20 @@ import {
   normalizeScanExtraction,
   resolveReceiptFileKind,
 } from "@/lib/receipt-scan-validate"
-import { aiParsingForbiddenResponse } from "@/lib/ai-parsing-gate"
 import { isFoldStatementText, parseFoldPdfText } from "@/lib/fold-pdf-parser"
+import { isE2eTestApiEnabled } from "@/lib/e2e-api-guard"
+import { extractReceiptPdfText } from "@/lib/receipt-pdf-text"
+import {
+  THIRD_PARTY_AI_RECEIPT_BLOCKED_MESSAGE,
+  userAllowsThirdPartyAiReceiptParsing,
+} from "@/lib/third-party-ai-policy"
 
 /** Native canvas + pdf-parse; must not run on Edge. */
 export const runtime = "nodejs"
 
-const OPENAI_API_KEY = process.env.OPENAI_API_KEY
+function openAiApiKey(): string | undefined {
+  return process.env.OPENAI_API_KEY?.trim() || undefined
+}
 
 function httpStatusFromError(err: unknown): number | undefined {
   if (err !== null && typeof err === "object" && "status" in err) {
@@ -93,20 +100,6 @@ async function extractFromImage(
   }
 }
 
-/** Loads canvas shims then pdf-parse only when needed (image uploads skip this). */
-async function extractTextFromPdfBuffer(buffer: Buffer): Promise<string> {
-  const { initReceiptPdfParseEnvironment } = await import("@/lib/pdfjs-server-globals")
-  await initReceiptPdfParseEnvironment()
-  const { PDFParse } = await import("pdf-parse")
-  const parser = new PDFParse({ data: buffer })
-  try {
-    const textResult = await parser.getText()
-    return textResult.text ?? ""
-  } finally {
-    await parser.destroy()
-  }
-}
-
 export async function POST(req: NextRequest) {
   const session = await auth()
   if (!session?.user?.id) {
@@ -151,14 +144,22 @@ export async function POST(req: NextRequest) {
     if (kind === "application/pdf") {
       let text = ""
       try {
-        text = (await extractTextFromPdfBuffer(buffer)).trim()
+        text = (await extractReceiptPdfText(buffer)).trim()
       } catch (extractErr) {
         // E2E fixtures may be minimal/invalid PDFs; fall through to deterministic mock receipt.
-        if (process.env.E2E_TEST !== "true") {
+        if (!isE2eTestApiEnabled()) {
+          if (await requirePremiumOrTrial(session.user.id)) {
+            if (!(await userAllowsThirdPartyAiReceiptParsing(session.user.id))) {
+              return NextResponse.json(
+                { error: THIRD_PARTY_AI_RECEIPT_BLOCKED_MESSAGE },
+                { status: 403 },
+              )
+            }
+          }
           throw extractErr
         }
       }
-      if (!text && process.env.E2E_TEST !== "true") {
+      if (!text && !isE2eTestApiEnabled()) {
         return NextResponse.json({ error: "Could not extract text from PDF" }, { status: 422 })
       }
 
@@ -182,19 +183,24 @@ export async function POST(req: NextRequest) {
       if (!(await requirePremiumOrTrial(session.user.id))) {
         return premiumForbiddenResponse("Receipt scanning requires premium or an active premium trial")
       }
-      const aiForbiddenPdf = await aiParsingForbiddenResponse(session.user.id)
-      if (aiForbiddenPdf) return aiForbiddenPdf
-      if (!OPENAI_API_KEY) {
-        return NextResponse.json(
-          { error: "Receipt scanning is not configured. Set OPENAI_API_KEY." },
-          { status: 503 },
-        )
-      }
-      if (process.env.E2E_TEST === "true") {
+      if (isE2eTestApiEnabled()) {
         return e2eMockReceiptResponse(session.user.id, {
           fileSizeBytes: buffer.length,
           inputType: "pdf",
         })
+      }
+      if (!(await userAllowsThirdPartyAiReceiptParsing(session.user.id))) {
+        return NextResponse.json(
+          { error: THIRD_PARTY_AI_RECEIPT_BLOCKED_MESSAGE },
+          { status: 403 },
+        )
+      }
+      const apiKey = openAiApiKey()
+      if (!apiKey) {
+        return NextResponse.json(
+          { error: "Receipt scanning is not configured. Set OPENAI_API_KEY." },
+          { status: 503 },
+        )
       }
       if (!text) {
         return NextResponse.json({ error: "Could not extract text from PDF" }, { status: 422 })
@@ -209,19 +215,24 @@ export async function POST(req: NextRequest) {
     if (!(await requirePremiumOrTrial(session.user.id))) {
       return premiumForbiddenResponse("Receipt scanning requires premium or an active premium trial")
     }
-    const aiForbiddenImage = await aiParsingForbiddenResponse(session.user.id)
-    if (aiForbiddenImage) return aiForbiddenImage
-    if (!OPENAI_API_KEY) {
-      return NextResponse.json(
-        { error: "Receipt scanning is not configured. Set OPENAI_API_KEY." },
-        { status: 503 },
-      )
-    }
-    if (process.env.E2E_TEST === "true") {
+    if (isE2eTestApiEnabled()) {
       return e2eMockReceiptResponse(session.user.id, {
         fileSizeBytes: buffer.length,
         inputType: "photo",
       })
+    }
+    if (!(await userAllowsThirdPartyAiReceiptParsing(session.user.id))) {
+      return NextResponse.json(
+        { error: THIRD_PARTY_AI_RECEIPT_BLOCKED_MESSAGE },
+        { status: 403 },
+      )
+    }
+    const imageApiKey = openAiApiKey()
+    if (!imageApiKey) {
+      return NextResponse.json(
+        { error: "Receipt scanning is not configured. Set OPENAI_API_KEY." },
+        { status: 503 },
+      )
     }
 
     if (kind === "image/heic") {
@@ -234,7 +245,7 @@ export async function POST(req: NextRequest) {
       )
     }
     const base64 = buffer.toString("base64")
-    const result = await extractFromImage(base64, kind, OPENAI_API_KEY)
+    const result = await extractFromImage(base64, kind, imageApiKey)
     return NextResponse.json(
       await buildReceiptResponse(session.user.id, result, { fileSizeBytes: buffer.length, inputType: "photo" }),
     )
