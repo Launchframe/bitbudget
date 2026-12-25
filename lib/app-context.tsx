@@ -1733,7 +1733,9 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
 
     const fullE2ee = privacyTierRef.current === PRIVACY_TIER_FULL_E2EE
     const effectiveEnvelopeId = envelopeId ?? pt?.suggestedEnvelopeId ?? null
-  const body: Record<string, unknown> = { id, envelopeId: effectiveEnvelopeId, payeePlain, sourcePayeePlain }
+    const body: Record<string, unknown> = fullE2ee
+      ? { id, envelopeId: effectiveEnvelopeId }
+      : { id, envelopeId: effectiveEnvelopeId, payeePlain, sourcePayeePlain }
 
     if (fullE2ee) {
       if (!pt || !effectiveEnvelopeId || !publicKeyRef.current || !privacyKeyRef.current) {
