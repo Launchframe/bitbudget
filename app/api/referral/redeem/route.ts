@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
+import { clampReferralCodeInput } from "@/lib/referral-abuse"
 import { redeemReferralCode } from "@/lib/referral"
 import { notifyReferralAccepted, userContactLabel } from "@/lib/notify"
 
@@ -17,8 +18,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 })
   }
 
-  const rawCode = typeof body.code === "string" ? body.code : ""
-  if (!rawCode.trim()) {
+  const rawCode = typeof body.code === "string" ? clampReferralCodeInput(body.code) : ""
+  if (!rawCode) {
     return NextResponse.json({ error: "code required" }, { status: 400 })
   }
 

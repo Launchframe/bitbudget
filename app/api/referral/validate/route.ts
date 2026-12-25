@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/db"
+import { clampReferralCodeInput } from "@/lib/referral-abuse"
 import { validateReferralCodeRow } from "@/lib/referral"
 import { refereeTrialMonthsForReferrerSubscription } from "@/lib/subscription"
 
 export async function GET(req: NextRequest) {
-  const code = req.nextUrl.searchParams.get("code")?.trim() ?? ""
+  const code = clampReferralCodeInput(req.nextUrl.searchParams.get("code") ?? "")
   if (!code) {
     return NextResponse.json({ valid: false, type: null as string | null })
   }

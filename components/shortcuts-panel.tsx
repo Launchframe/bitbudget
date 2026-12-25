@@ -4,6 +4,10 @@ import { useState, useEffect, useMemo } from "react"
 import { Zap, Search } from "lucide-react"
 import { useApp } from "@/lib/app-context"
 import {
+  decryptTransactionShortcutRow,
+  fetchDecryptedTransactionShortcuts,
+} from "@/lib/transaction-shortcut-storage"
+import {
   Sheet,
   SheetContent,
   SheetHeader,
@@ -24,15 +28,23 @@ export interface TransactionShortcut {
 const SHORTCUTS_INLINE_MAX = 10
 
 export function useTransactionShortcuts(dialogOpen: boolean): TransactionShortcut[] {
+  const { withPrivacyKey } = useApp()
   const [shortcuts, setShortcuts] = useState<TransactionShortcut[]>([])
 
   useEffect(() => {
-    if (dialogOpen) {
-      fetch("/api/shortcuts")
-        .then((r) => (r.ok ? r.json() : []))
-        .then(setShortcuts)
+    if (!dialogOpen) return
+    let cancelled = false
+    void (async () => {
+      const secretKey = (await withPrivacyKey((key) => key)) ?? null
+      const rows = await fetchDecryptedTransactionShortcuts((row) =>
+        decryptTransactionShortcutRow(row, secretKey),
+      )
+      if (!cancelled) setShortcuts(rows)
+    })()
+    return () => {
+      cancelled = true
     }
-  }, [dialogOpen])
+  }, [dialogOpen, withPrivacyKey])
 
   return shortcuts
 }

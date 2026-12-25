@@ -737,14 +737,18 @@ model PayeeEnvelopeMapping {
 model PayeeDisplayAlias {
   id               String   @id @default(cuid())
   userId           String
+  /// HMAC lookup key (`bbk1:`…) or legacy `leg:` + normalized source — not secret.
+  sourceLookupKey  String
+  /// Normalized import descriptor or asymmetric ciphertext of that key (client-side).
   sourceNormalized String
+  /// Preferred payee label — asymmetric ciphertext or legacy plaintext.
   canonicalPayee   String
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, sourceNormalized])
+  @@unique([userId, sourceLookupKey])
   @@index([userId, updatedAt])
 }
 

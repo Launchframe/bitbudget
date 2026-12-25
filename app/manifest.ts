@@ -6,7 +6,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "BitBudget",
     short_name: "BitBudget",
     description:
-      "Privacy-first envelope budgeting. Track spending, fund your envelopes, and pay yourself first.",
+      "Public beta — encrypted payees and notes, envelope budgeting, optional Bitcoin opportunity cost.",
     start_url: "/",
     scope: "/",
     display: "standalone",

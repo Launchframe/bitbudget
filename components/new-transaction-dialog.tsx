@@ -45,6 +45,9 @@ import {
   type PayeeAliasRule,
   type PayeeCandidate,
 } from "@/lib/payee-canonical"
+import { isPayeeAliasSaveError, isShortcutSaveError } from "@/lib/payee-alias-errors"
+import { fetchDecryptedPayeeAliases, postPayeeAliasUpsert } from "@/lib/payee-alias-storage"
+import { prepareShortcutSensitiveFields } from "@/lib/transaction-shortcut-storage"
 import { findCollidingTransaction } from "@/lib/transaction-dedup"
 import {
   dateInputValueFromTransactionDate,
@@ -53,6 +56,7 @@ import {
 } from "@/lib/transaction-dates"
 import { pickTransactionSuccessMessage } from "@/lib/transaction-success-messages"
 import { TransactionSuccessView } from "@/components/transaction-success-view"
+import { newTransactionDialogMessagesAfterReset } from "@/lib/new-transaction-dialog-messages"
 import { ExpenseImpactBand } from "@/components/expense-impact-band"
 
 type Cadence = "weekly" | "biweekly" | "monthly" | "quarterly" | "annual"
@@ -201,6 +205,7 @@ export function NewTransactionDialog() {
     addTag,
     refreshData,
     encryptForStorage,
+    withPrivacyKey,
   } = useApp()
   const shortcuts = useTransactionShortcuts(transactionDialogOpen)
 
@@ -229,6 +234,7 @@ export function NewTransactionDialog() {
   const [importSourcePayee, setImportSourcePayee] = useState<string | null>(null)
   const [aliasSaveBusy, setAliasSaveBusy] = useState(false)
   const [aliasSaveMessage, setAliasSaveMessage] = useState<string | null>(null)
+  const [shortcutSaveMessage, setShortcutSaveMessage] = useState<string | null>(null)
   const [receiptAttachmentPreview, setReceiptAttachmentPreview] = useState<string | null>(null)
   /** Short-lived object URL for PDF previews (see `pdfDataUrlToBlob`). */
   const [receiptPdfBlobUrl, setReceiptPdfBlobUrl] = useState<string | null>(null)
@@ -332,18 +338,10 @@ export function NewTransactionDialog() {
 
   useEffect(() => {
     if (!transactionDialogOpen) return
-    fetch("/api/payee-aliases")
-      .then((r) => (r.ok ? r.json() : []))
-      .then((rows: { sourceNormalized: string; canonicalPayee: string }[]) => {
-        setPayeeAliasRules(
-          rows.map((row) => ({
-            sourceNormalized: row.sourceNormalized,
-            canonicalPayee: row.canonicalPayee,
-          })),
-        )
-      })
+    fetchDecryptedPayeeAliases(withPrivacyKey)
+      .then((rows) => setPayeeAliasRules(rows))
       .catch(() => setPayeeAliasRules([]))
-  }, [transactionDialogOpen])
+  }, [transactionDialogOpen, withPrivacyKey])
 
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1)
@@ -565,29 +563,22 @@ export function NewTransactionDialog() {
     setAliasSaveBusy(true)
     setAliasSaveMessage(null)
     try {
-      const res = await fetch("/api/payee-aliases", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sourceLabel: importSourcePayee,
-          canonicalPayee: payee.trim(),
-        }),
+      const res = await postPayeeAliasUpsert(importSourcePayee, payee.trim(), {
+        encryptForStorage,
+        withPrivacyKey,
       })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
         setAliasSaveMessage(typeof err.error === "string" ? err.error : "Could not save mapping")
         return
       }
-      const row = (await res.json()) as { sourceNormalized: string; canonicalPayee: string }
-      setPayeeAliasRules((prev) => {
-        const next = prev.filter((a) => a.sourceNormalized !== row.sourceNormalized)
-        next.push({
-          sourceNormalized: row.sourceNormalized,
-          canonicalPayee: row.canonicalPayee,
-        })
-        return next
-      })
+      const rules = await fetchDecryptedPayeeAliases(withPrivacyKey)
+      setPayeeAliasRules(rules)
       setAliasSaveMessage("Saved for future imports.")
+    } catch (error) {
+      setAliasSaveMessage(
+        isPayeeAliasSaveError(error) ? error.message : "Could not save mapping",
+      )
     } finally {
       setAliasSaveBusy(false)
     }
@@ -668,7 +659,9 @@ export function NewTransactionDialog() {
     setValidationErrors({})
     setPayeeMatchHint(null)
     setImportSourcePayee(null)
-    setAliasSaveMessage(null)
+    const clearedMessages = newTransactionDialogMessagesAfterReset()
+    setAliasSaveMessage(clearedMessages.aliasSaveMessage)
+    setShortcutSaveMessage(clearedMessages.shortcutSaveMessage)
     setDuplicateExisting(null)
     setDraftLoaded(false)
     if (clearStoredDraft) clearDraft(DRAFT_KEY)
@@ -808,15 +801,35 @@ export function NewTransactionDialog() {
     }
 
     if (saveAsShortcut) {
-      fetch("/api/shortcuts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          payee: savedPayee,
-          defaultAmount: Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : null,
-          envelopeId,
-        }),
-      })
+      setShortcutSaveMessage(null)
+      void (async () => {
+        try {
+          const { payee: encPayee } = await prepareShortcutSensitiveFields(
+            savedPayee,
+            null,
+            encryptForStorage,
+          )
+          const shortcutRes = await fetch("/api/shortcuts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              payee: encPayee,
+              defaultAmount: Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : null,
+              envelopeId,
+            }),
+          })
+          if (!shortcutRes.ok) {
+            const err = await shortcutRes.json().catch(() => ({}))
+            setShortcutSaveMessage(
+              typeof err.error === "string" ? err.error : "Could not save shortcut",
+            )
+          }
+        } catch (error) {
+          setShortcutSaveMessage(
+            isShortcutSaveError(error) ? error.message : "Could not save shortcut",
+          )
+        }
+      })()
     }
 
     clearDraft(DRAFT_KEY)
@@ -869,6 +882,7 @@ export function NewTransactionDialog() {
             payee={successSnapshot.payee}
             amount={successSnapshot.amount}
             opportunityCostEnabled={state.opportunityCostEnabled}
+            shortcutSaveMessage={shortcutSaveMessage}
             onDone={finishSuccessAndClose}
           />
         ) : (
@@ -1252,15 +1266,20 @@ export function NewTransactionDialog() {
                 </div>
               </button>
 
-              <label className="flex items-center gap-2 text-sm text-muted-foreground">
-                <input
-                  type="checkbox"
-                  checked={saveAsShortcut}
-                  onChange={(e) => setSaveAsShortcut(e.target.checked)}
-                  className="rounded border-[#333]"
-                />
-                Save as shortcut
-              </label>
+              <div className="flex flex-col gap-1">
+                <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={saveAsShortcut}
+                    onChange={(e) => setSaveAsShortcut(e.target.checked)}
+                    className="rounded border-[#333]"
+                  />
+                  Save as shortcut
+                </label>
+                {shortcutSaveMessage && (
+                  <span className="text-xs text-muted-foreground">{shortcutSaveMessage}</span>
+                )}
+              </div>
               </div>
 
               <div className="shrink-0 border-t border-[#1F1F1F] bg-[#0D0D0D] px-6 py-4 space-y-3">

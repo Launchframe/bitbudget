@@ -13,6 +13,8 @@ import {
   loadIgnoredPayeeMappingSuggestions,
   addIgnoredPayeeMappingSuggestions,
 } from "@/lib/payee-mapping-dismissals"
+import { isPayeeAliasSaveError } from "@/lib/payee-alias-errors"
+import { fetchDecryptedPayeeAliases, postPayeeAliasUpsert } from "@/lib/payee-alias-storage"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Trash2, Link2, Loader2, X, ChevronDown } from "lucide-react"
@@ -21,7 +23,7 @@ import { cn } from "@/lib/utils"
 type AliasRow = { id: string; sourceNormalized: string; canonicalPayee: string }
 
 export function PayeeMappingsSettings() {
-  const { activeTransactions, currentUserId } = useApp()
+  const { activeTransactions, currentUserId, encryptForStorage, withPrivacyKey } = useApp()
   const [aliases, setAliases] = useState<AliasRow[]>([])
   const [ignored, setIgnored] = useState<Set<string>>(() => new Set())
   const [loading, setLoading] = useState(true)
@@ -51,12 +53,21 @@ export function PayeeMappingsSettings() {
 
   const loadAliases = useCallback(() => {
     setLoading(true)
-    fetch("/api/payee-aliases")
-      .then((r) => (r.ok ? r.json() : []))
-      .then((rows: AliasRow[]) => setAliases(Array.isArray(rows) ? rows : []))
+    fetchDecryptedPayeeAliases(withPrivacyKey)
+      .then((rules) =>
+        setAliases(
+          rules
+            .filter((r): r is typeof r & { id: string } => typeof r.id === "string")
+            .map((r) => ({
+              id: r.id,
+              sourceNormalized: r.sourceNormalized,
+              canonicalPayee: r.canonicalPayee,
+            })),
+        ),
+      )
       .catch(() => setAliases([]))
       .finally(() => setLoading(false))
-  }, [])
+  }, [withPrivacyKey])
 
   useEffect(() => {
     loadAliases()
@@ -96,10 +107,9 @@ export function PayeeMappingsSettings() {
     }
     setFormBusy(true)
     try {
-      const res = await fetch("/api/payee-aliases", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sourceLabel: src, canonicalPayee: canon }),
+      const res = await postPayeeAliasUpsert(src, canon, {
+        encryptForStorage,
+        withPrivacyKey,
       })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
@@ -109,6 +119,12 @@ export function PayeeMappingsSettings() {
       setNewSource("")
       setNewCanonical("")
       loadAliases()
+    } catch (error) {
+      if (isPayeeAliasSaveError(error)) {
+        setFormError(error.message)
+        return
+      }
+      setFormError("Could not save mapping")
     } finally {
       setFormBusy(false)
     }
@@ -131,20 +147,25 @@ export function PayeeMappingsSettings() {
       let savedCount = 0
       for (const v of cluster.variants) {
         if (normalizePayeeKey(v.displayName) === normalizePayeeKey(canonicalDisplay)) continue
-        const res = await fetch("/api/payee-aliases", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            sourceLabel: v.displayName,
-            canonicalPayee: canonicalDisplay,
-          }),
-        })
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}))
-          setFormError(typeof err.error === "string" ? err.error : "Some mappings failed")
+        try {
+          const res = await postPayeeAliasUpsert(v.displayName, canonicalDisplay, {
+            encryptForStorage,
+            withPrivacyKey,
+          })
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}))
+            setFormError(typeof err.error === "string" ? err.error : "Some mappings failed")
+            return
+          }
+          savedCount += 1
+        } catch (error) {
+          if (isPayeeAliasSaveError(error)) {
+            setFormError(error.message)
+            return
+          }
+          setFormError("Some mappings failed")
           return
         }
-        savedCount += 1
       }
       loadAliases()
       showSuccess(

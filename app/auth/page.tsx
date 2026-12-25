@@ -1,6 +1,7 @@
 "use client"
 
 import { Suspense, useState, useEffect, useRef, useCallback } from "react"
+import Link from "next/link"
 import { signIn } from "next-auth/react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { BitbudgetLogo, type BitbudgetLogoVariant } from "@/components/bitbudget-logo"
@@ -392,12 +393,12 @@ export default function AuthPage() {
   }, [method, nostrAvailable, resetToMethodPicker])
 
   return (
-    <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6">
+    <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 sm:p-6">
       <DocumentFavicon href={entryBranding.favicon} />
-      <div className="w-full max-w-md flex flex-col items-center gap-8">
+      <div className="flex w-full max-w-md flex-col items-center gap-6 sm:gap-8">
         <BitbudgetLogo variant={entryBranding.logo} />
 
-        <div className="w-full bg-[#0D0D0D] rounded-2xl p-8">
+        <div className="w-full rounded-2xl bg-[#0D0D0D] p-6 sm:p-8">
           <h1 className="text-2xl font-bold text-foreground text-center mb-2">
             Welcome to BitBudget
           </h1>
@@ -727,9 +728,12 @@ export default function AuthPage() {
           )}
         </div>
 
-        <p className="text-xs text-muted-foreground text-center max-w-sm">
-          Payee and notes are encrypted end-to-end. BitBudget can still see some transaction metadata, including date,
-          amount, and certain categories or tags.
+        <p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
+          Payees and notes are encrypted on your device before sync. Amounts, dates, envelopes, and categories stay
+          visible on our servers so the budget can run.{" "}
+          <Link href="/privacy" className="text-foreground underline underline-offset-2 hover:text-[#F7931A]">
+            Privacy policy
+          </Link>
         </p>
       </div>
 

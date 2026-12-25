@@ -11,6 +11,7 @@ describe("referralRedeemErrorMessage", () => {
     expect(referralRedeemErrorMessage({ code: "already_redeemed" })).toMatch(/already used/i)
     expect(referralRedeemErrorMessage({ code: "redeem_window_closed" })).toMatch(/7 days/i)
     expect(referralRedeemErrorMessage({ code: "self_referral" })).toMatch(/your own/i)
+    expect(referralRedeemErrorMessage({ code: "identity_collision" })).toMatch(/same sign-in identity/i)
     expect(referralRedeemErrorMessage({ code: "expired" })).toMatch(/invalid, expired/i)
     expect(referralRedeemErrorMessage({ code: "exhausted" })).toMatch(/invalid, expired/i)
     expect(referralRedeemErrorMessage({ code: "not_found" })).toMatch(/invalid, expired/i)

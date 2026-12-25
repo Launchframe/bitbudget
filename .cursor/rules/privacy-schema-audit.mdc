@@ -1,0 +1,17 @@
+---
+description: Keep Prisma sensitive columns aligned with client encryption and privacy policy
+globs:
+  - prisma/schema.prisma
+  - lib/privacy-policy-content.ts
+  - lib/privacy-schema-classification.ts
+  - lib/privacy-schema-audit.ts
+---
+
+When adding or changing `prisma/schema.prisma` **String** or **Json** fields:
+
+1. Add an entry to `SCHEMA_FIELD_CLASSIFICATION` in `lib/privacy-schema-classification.ts` as `encrypted`, `disclosed-plaintext`, or `non-sensitive`.
+2. For `disclosed-plaintext`, add matching copy in `lib/privacy-policy-content.ts` and a `DISCLOSED_FIELD_POLICY_SNIPPETS` entry (same snippet text).
+3. Prefer **client-side asymmetric encryption** for user-entered merchant text (`encrypted`).
+4. Run `pnpm exec vitest run lib/__tests__/privacy-schema-audit.test.ts`.
+
+CI fails if a new column is missing from the classification map or disclosed fields lack policy snippets.
