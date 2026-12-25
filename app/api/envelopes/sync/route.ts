@@ -169,10 +169,16 @@ export async function POST(req: NextRequest) {
       for (const d of withIds) {
         const isSystemSavings = systemSavId !== undefined && d.id === systemSavId
         if (isSystemSavings) {
+          const savingsLabel = await resolveEnvelopeLabelCreateFields(userId, {
+            plaintextName: RESERVED_SAVINGS_ENVELOPE_NAME,
+            sealedName: looksLikeAsymmetricCiphertext(d.name) ? d.name : undefined,
+            nameHash: d.nameHash,
+          })
           await tx.envelope.update({
             where: { id: d.id },
             data: {
-              name: RESERVED_SAVINGS_ENVELOPE_NAME,
+              name: savingsLabel.name,
+              nameHash: savingsLabel.nameHash,
               monthlyAllotment: 0,
               color: d.color,
               archived: false,

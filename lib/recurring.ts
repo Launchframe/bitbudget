@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/db"
 import { getBtcPriceForDate, usdToSats } from "@/lib/btc-price"
+import { userUsesFullE2eeTransactions } from "@/lib/privacy-tier"
+import { guardUserPlaintextTransactionWrite } from "@/lib/transaction-tier-router"
 
 export type Cadence = "weekly" | "biweekly" | "monthly" | "quarterly" | "annual"
 
@@ -63,11 +65,16 @@ async function postOneDueOccurrence(
     // make an outbound HTTP call) does not hold a DB connection open.
     const preview = await prisma.recurringTransaction.findFirst({
       where: { id: recurringId, active: true, nextDueDate: { lte: endOfDay } },
-      select: { nextDueDate: true },
+      select: { nextDueDate: true, userId: true },
     })
     if (!preview) return 0
     const previewDateStr = preview.nextDueDate.toISOString().split("T")[0]
     const btcPrice = await getBtcPriceForDate(previewDateStr)
+    const tierUser = await prisma.user.findUnique({
+      where: { id: preview.userId },
+      select: { privacyTier: true },
+    })
+    const skipPlaintextTxn = userUsesFullE2eeTransactions(tierUser?.privacyTier)
 
     return await prisma.$transaction(async (tx) => {
       const rec = await tx.recurringTransaction.findFirst({
@@ -84,6 +91,24 @@ async function postOneDueOccurrence(
       // If the due date shifted between the preview read and the transaction
       // (extremely rare race), re-fetch the price for the correct date.
       const effectiveBtcPrice = dateStr === previewDateStr ? btcPrice : await getBtcPriceForDate(dateStr)
+
+      if (skipPlaintextTxn) {
+        const nextDue = advanceDate(dueDate, rec.cadence as Cadence)
+        if (rec.endDate && nextDue > rec.endDate) {
+          const updated = await tx.recurringTransaction.updateMany({
+            where: { id: rec.id, nextDueDate: dueDate },
+            data: { active: false, nextDueDate: nextDue },
+          })
+          if (updated.count === 0) throw new RecurringConcurrentUpdateError()
+          return 1
+        }
+        const updated = await tx.recurringTransaction.updateMany({
+          where: { id: rec.id, nextDueDate: dueDate },
+          data: { nextDueDate: nextDue },
+        })
+        if (updated.count === 0) throw new RecurringConcurrentUpdateError()
+        return 1
+      }
 
       await tx.transaction.create({
         data: {
@@ -221,6 +246,7 @@ export type PostRecurringEarlyResult =
 export async function postRecurringOccurrenceEarly(
   input: PostRecurringEarlyInput,
 ): Promise<PostRecurringEarlyResult> {
+  await guardUserPlaintextTransactionWrite(input.userId)
   try {
     return await prisma.$transaction(async (tx) => {
       const rec = await tx.recurringTransaction.findFirst({

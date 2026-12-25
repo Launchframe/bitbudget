@@ -2,8 +2,13 @@ import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { getBtcPriceForDate } from "@/lib/btc-price"
-import { confirmPendingTransactionAtomic } from "@/lib/pending-transaction-confirm"
+import {
+  confirmEncryptedPendingTransactionAtomic,
+  confirmPendingTransactionAtomic,
+} from "@/lib/pending-transaction-confirm"
 import { recordPayeeMappingByHashes } from "@/lib/envelope-matcher"
+import { userUsesFullE2eeTransactions } from "@/lib/privacy-tier"
+import { jsonEncryptedTxnRow } from "@/lib/transaction-json"
 
 export async function POST(req: NextRequest) {
   const session = await auth()
@@ -21,6 +26,9 @@ export async function POST(req: NextRequest) {
     notes,
     tags,
     payeeMappingHashes,
+    encryptedPayload,
+    encryptionVersion,
+    transactionId,
   } = body
 
   if (id && typeof id === "string" && (body as { payeePlain?: unknown }).payeePlain !== undefined) {
@@ -32,6 +40,57 @@ export async function POST(req: NextRequest) {
 
   if (!id) {
     return NextResponse.json({ error: "ID required" }, { status: 400 })
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: session.user.id },
+    select: { privacyTier: true },
+  })
+  const fullE2ee = userUsesFullE2eeTransactions(user?.privacyTier)
+
+  if (fullE2ee) {
+    if (typeof encryptedPayload !== "string" || typeof encryptionVersion !== "number") {
+      return NextResponse.json(
+        { error: "encryptedPayload and encryptionVersion required for full_e2ee" },
+        { status: 400 },
+      )
+    }
+
+    const encryptedPending = await prisma.encryptedPendingTransaction.findFirst({
+      where: { id, userId: session.user.id },
+    })
+    if (!encryptedPending) {
+      return NextResponse.json({ error: "Pending transaction not found" }, { status: 404 })
+    }
+
+    try {
+      const transaction = await confirmEncryptedPendingTransactionAtomic(session.user.id, id, {
+        id,
+        encryptedPayload,
+        encryptionVersion,
+        transactionId: typeof transactionId === "string" ? transactionId : undefined,
+      })
+      if (!transaction) {
+        return NextResponse.json(
+          { error: "Pending transaction not found or already confirmed" },
+          { status: 409 },
+        )
+      }
+
+      return NextResponse.json(
+        jsonEncryptedTxnRow({
+          id: transaction.id,
+          encryptedPayload: transaction.encryptedPayload,
+          encryptionVersion: transaction.encryptionVersion,
+          createdAt: new Date(transaction.createdAt),
+          updatedAt: new Date(transaction.updatedAt),
+        }),
+        { status: 201 },
+      )
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "Confirm failed"
+      return NextResponse.json({ error: message }, { status: 400 })
+    }
   }
 
   const pending = await prisma.pendingTransaction.findFirst({

@@ -1,6 +1,5 @@
 import { encryptFieldAsymmetric, looksLikeAsymmetricCiphertext, uint8ToHex } from "@/lib/crypto"
 import { storedLabelHashForWrite } from "@/lib/client-lookup-label"
-import { isReservedSavingsEnvelopeName } from "@/lib/constants"
 
 export type EnvelopeSyncDraft = {
   id?: string
@@ -34,7 +33,6 @@ export async function buildEnvelopeSyncPayload(
     if (
       crypto.publicKey &&
       crypto.accountUsesEncryption &&
-      !isReservedSavingsEnvelopeName(trimmed) &&
       !looksLikeAsymmetricCiphertext(trimmed)
     ) {
       name = encryptFieldAsymmetric(trimmed, crypto.publicKey)

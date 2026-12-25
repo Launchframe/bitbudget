@@ -48,6 +48,7 @@ describe("POST /api/import", () => {
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       publicKey: null,
       encryptedPrivacyKey: null,
+      privacyTier: "standard",
     } as never)
     vi.mocked(prisma.envelope.findMany).mockResolvedValue([
       { id: "env_groceries", name: "Groceries", nameHash: "h_groc", userId },

@@ -97,6 +97,7 @@ export function SettingsPage() {
     clearLocalTransactionCache,
     encryptForStorage,
     makeImportDedupeKeyComputer,
+    makeImportEnvelopeCrypto,
     logout,
     subscriptionTier,
     effectiveTier,
@@ -1128,6 +1129,7 @@ export function SettingsPage() {
         onImportError={handleImportError}
         encryptFn={encryptForStorage}
         makeDedupeKeyComputer={makeImportDedupeKeyComputer}
+        makeImportEnvelopeCrypto={makeImportEnvelopeCrypto}
       />
     </div>
   )

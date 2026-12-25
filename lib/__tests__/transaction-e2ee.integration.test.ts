@@ -69,8 +69,33 @@ describe("EncryptedTransaction split-table integration", () => {
       publicKey,
     )
 
-    vi.mocked(prisma.encryptedTransaction.create).mockImplementation(async ({ data }) => ({
-      ...data,
+    vi.mocked(prisma.encryptedTransaction.create).mockImplementation((async (args: {
+      data: {
+        id: string
+        userId: string
+        encryptedPayload: string
+        encryptionVersion: number
+        createdAt: Date
+        updatedAt: Date
+      }
+    }) => {
+      const { data } = args
+      const row = data as {
+        id: string
+        userId: string
+        encryptedPayload: string
+        encryptionVersion: number
+        createdAt: Date
+        updatedAt: Date
+      }
+      return {
+        id: row.id,
+        userId: row.userId,
+        encryptedPayload: row.encryptedPayload,
+        encryptionVersion: row.encryptionVersion,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      }
     }) as never)
 
     const row = await createEncryptedTransactionForUser({

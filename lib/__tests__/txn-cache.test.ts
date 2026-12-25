@@ -8,9 +8,11 @@ import {
   decryptBatch,
   decryptSingleCachedRow,
   ENCRYPTED_DISPLAY,
+  clampSyncCursorIso,
   maxUpdatedAtIso,
   mergeLastSyncIso,
   mergeTransactionBatch,
+  rowIncludedInSinceSync,
   type ApiTransactionRow,
 } from "../txn-cache"
 import {
@@ -170,5 +172,21 @@ describe("txn-cache", () => {
     const newerSecond = apiRowToCachedPlaintext(baseRow({ id: "n2", date: "2023-12-01", amount: 4 }))
     const merged = mergeTransactionBatch([head, tail], [olderFirst, newerSecond])
     expect(merged.map((x) => x.id)).toEqual(["h", "t", "n2", "n1"])
+  })
+
+  it("clampSyncCursorIso prevents future updatedAt from poisoning incremental sync cursor", () => {
+    const now = new Date("2026-06-01T12:00:00.000Z")
+    const cursor = mergeLastSyncIso(null, clampSyncCursorIso("2099-01-01T00:00:00.000Z", now), now)
+    expect(cursor).toBe("2026-06-01T12:00:00.000Z")
+    const laterNormal = "2026-06-02T08:00:00.000Z"
+    expect(rowIncludedInSinceSync(laterNormal, cursor!)).toBe(true)
+  })
+
+  it("maxUpdatedAtIso clamps synthetic future timestamps", () => {
+    const now = new Date("2026-06-01T12:00:00.000Z")
+    const row = apiRowToCachedPlaintext(
+      baseRow({ updatedAt: "2030-01-01T00:00:00.000Z" }),
+    )
+    expect(maxUpdatedAtIso([row], now)).toBe("2026-06-01T12:00:00.000Z")
   })
 })

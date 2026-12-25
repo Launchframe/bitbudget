@@ -83,9 +83,9 @@ export async function GET(req: NextRequest) {
   }
 
   if (fullE2eeList) {
-    const encrypted = await listEncryptedTransactionsForUser(session.user.id, {
-      updatedSince: sinceDate,
-    })
+    // Synthetic UTC-midnight updatedAt breaks ?since= incremental sync; return full encrypted set.
+    void sinceDate
+    const encrypted = await listEncryptedTransactionsForUser(session.user.id)
     return NextResponse.json(encrypted.map(jsonEncryptedTxnRow))
   }
 

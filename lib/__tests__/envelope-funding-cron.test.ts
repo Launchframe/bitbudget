@@ -36,6 +36,7 @@ describe("envelope-funding-cron", () => {
     const result = await processFundingCronUser(
       {
         id: "u1",
+        privacyTier: "standard",
         payCadence: "monthly",
         payDays: [15],
         payDayOfWeek: null,
@@ -58,6 +59,7 @@ describe("envelope-funding-cron", () => {
     const result = await processFundingCronUser(
       {
         id: "u1",
+        privacyTier: "standard",
         payCadence: "monthly",
         payDays: [15],
         payDayOfWeek: null,
@@ -81,6 +83,7 @@ describe("envelope-funding-cron", () => {
     const result = await processFundingCronUser(
       {
         id: "u2",
+        privacyTier: "standard",
         payCadence: "bimonthly",
         payDays: [1, 15],
         payDayOfWeek: null,
@@ -106,6 +109,7 @@ describe("envelope-funding-cron", () => {
     const result = await processFundingCronUser(
       {
         id: "u1",
+        privacyTier: "standard",
         payCadence: "monthly",
         payDays: [15],
         payDayOfWeek: null,

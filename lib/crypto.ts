@@ -19,7 +19,7 @@ import naclUtil from "tweetnacl-util"
 
 const PBKDF2_ITERATIONS = 600_000
 
-function toBuffer(arr: Uint8Array): ArrayBuffer {
+export function toBuffer(arr: Uint8Array): ArrayBuffer {
   const buf = new ArrayBuffer(arr.byteLength)
   new Uint8Array(buf).set(arr)
   return buf

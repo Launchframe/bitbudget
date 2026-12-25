@@ -9,6 +9,9 @@ const previewRecurringFindFirst = vi.fn()
 
 vi.mock("@/lib/db", () => ({
   prisma: {
+    user: {
+      findUnique: vi.fn().mockResolvedValue({ privacyTier: "standard" }),
+    },
     recurringTransaction: {
       findMany: vi.fn(),
       findFirst: (...args: unknown[]) => previewRecurringFindFirst(...args),
@@ -99,7 +102,7 @@ describe("processRecurringTransactions", () => {
     ] as never)
 
     previewRecurringFindFirst
-      .mockResolvedValueOnce({ nextDueDate: nextDue } as never)
+      .mockResolvedValueOnce({ nextDueDate: nextDue, userId } as never)
       .mockResolvedValue(null as never)
     txRecurringFindFirst
       .mockResolvedValueOnce({ ...baseRec, nextDueDate: nextDue } as never)
@@ -136,7 +139,7 @@ describe("processRecurringTransactions", () => {
     // First attempt: preview finds record → enters $transaction → updateMany loses race → -1 returned
     // Retry: preview finds nothing (peer advanced the date) → return 0 without entering $transaction
     previewRecurringFindFirst
-      .mockResolvedValueOnce({ nextDueDate: nextDue } as never)
+      .mockResolvedValueOnce({ nextDueDate: nextDue, userId } as never)
       .mockResolvedValueOnce(null as never)
     txRecurringFindFirst
       .mockResolvedValueOnce({ ...baseRec, nextDueDate: nextDue } as never)
@@ -177,7 +180,7 @@ describe("processRecurringTransactions", () => {
     previewRecurringFindFirst
       .mockImplementationOnce(async () => {
         callOrder.push("preview-findFirst")
-        return { nextDueDate: nextDue }
+        return { nextDueDate: nextDue, userId }
       })
       .mockResolvedValue(null as never)
     txRecurringFindFirst

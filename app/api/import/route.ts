@@ -7,6 +7,10 @@ import { suggestIcon } from "@/lib/envelope-icon-suggest"
 import type { TransactionSource } from "@/lib/data"
 import { looksLikeAsymmetricCiphertext } from "@/lib/crypto"
 import { resolveEnvelopeLabelCreateFields } from "@/lib/server-envelope-label"
+import {
+  guardUserPlaintextTransactionWrite,
+  PlaintextTransactionWriteForbiddenError,
+} from "@/lib/transaction-tier-router"
 
 const ENVELOPE_COLORS = PRESET_ENVELOPE_COLORS
 const ALLOWED_IMPORT_SOURCES = new Set<TransactionSource>(["manual", "csv_import", "statement_import"])
@@ -61,6 +65,15 @@ export async function POST(req: NextRequest) {
   const session = await auth()
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  }
+
+  try {
+    await guardUserPlaintextTransactionWrite(session.user.id)
+  } catch (e) {
+    if (e instanceof PlaintextTransactionWriteForbiddenError) {
+      return NextResponse.json({ error: e.message }, { status: 403 })
+    }
+    throw e
   }
 
   const body = await req.json() as {

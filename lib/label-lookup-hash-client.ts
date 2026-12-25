@@ -2,12 +2,13 @@
  * Browser WebCrypto HKDF/HMAC for label lookup digests.
  */
 
+import { toBuffer } from "@/lib/crypto"
 import { hashPayeeForUser, hashPayeeLegacy } from "@/lib/payee-hash"
 
 export const LOOKUP_HMAC_DOMAIN = "bitbudget:lookup-hmac:v1"
 
 export async function deriveLookupHmacKeyBytesClient(secretKey: Uint8Array): Promise<Uint8Array> {
-  const baseKey = await crypto.subtle.importKey("raw", secretKey, "HKDF", false, ["deriveBits"])
+  const baseKey = await crypto.subtle.importKey("raw", toBuffer(secretKey), "HKDF", false, ["deriveBits"])
   const bits = await crypto.subtle.deriveBits(
     {
       name: "HKDF",
@@ -24,7 +25,7 @@ export async function deriveLookupHmacKeyBytesClient(secretKey: Uint8Array): Pro
 async function hmacSha256Hex(message: string, keyBytes: Uint8Array): Promise<string> {
   const key = await crypto.subtle.importKey(
     "raw",
-    keyBytes,
+    toBuffer(keyBytes),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],

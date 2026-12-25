@@ -57,6 +57,11 @@ import {
   matchServerEnvelopeIdByHash,
 } from "@/lib/envelope-sync-client"
 import { storedLabelHashForWrite } from "@/lib/client-lookup-label"
+import {
+  decryptEnvelopeNameForDisplay,
+  isSystemSavingsServerRow,
+  withSystemSavingsDraftForSync,
+} from "@/lib/onboarding-envelope-display"
 import { generateKeyPairFromSeed, hexToUint8, publicKeyToHex } from "@/lib/crypto"
 import {
   getPendingNsec,
@@ -447,6 +452,7 @@ export default function OnboardingPage() {
   const [completeFinishError, setCompleteFinishError] = useState<string | null>(null)
   const [setupApiError, setSetupApiError] = useState<string | null>(null)
   const [privacyTierChoice, setPrivacyTierChoice] = useState<PrivacyTier>(PRIVACY_TIER_STANDARD)
+  const [fullE2eeFeatureEnabled, setFullE2eeFeatureEnabled] = useState<boolean | null>(null)
 
   const refreshEnvelopeUsage = useCallback(async () => {
     setEnvelopeUsageLoading(true)
@@ -763,8 +769,14 @@ export default function OnboardingPage() {
 
         let txCount = 0
         if (settingsRes.ok) {
-          const settings = (await settingsRes.json()) as { transactionCount?: unknown }
+          const settings = (await settingsRes.json()) as {
+            transactionCount?: unknown
+            fullE2eeFeatureEnabled?: unknown
+          }
           txCount = typeof settings.transactionCount === "number" ? settings.transactionCount : 0
+          if (typeof settings.fullE2eeFeatureEnabled === "boolean") {
+            setFullE2eeFeatureEnabled(settings.fullE2eeFeatureEnabled)
+          }
         }
         setCanSkipOnboarding(txCount >= 1)
 
@@ -1156,6 +1168,8 @@ export default function OnboardingPage() {
       return false
     }
     const active = all.filter(isOnboardingVisibleServerEnvelope)
+    const importCrypto = await resolveImportCrypto()
+    const secretKey = importCrypto ? hexToUint8(importCrypto.seedHex) : null
 
     setEnvelopes(prev => {
       const seenIds = new Set<string>()
@@ -1168,7 +1182,7 @@ export default function OnboardingPage() {
         seenIds.add(se.id)
         out.push({
           id: se.id,
-          name: se.name,
+          name: decryptEnvelopeNameForDisplay(se.name, secretKey),
           color: se.color,
           icon: p.icon ?? se.icon ?? pickEnvelopeIconForName(se.name, []),
           monthlyAllotment: p.monthlyAllotment,
@@ -1178,11 +1192,12 @@ export default function OnboardingPage() {
 
       for (const se of active) {
         if (seenIds.has(se.id)) continue
+        const displayName = decryptEnvelopeNameForDisplay(se.name, secretKey)
         out.push({
           id: se.id,
-          name: se.name,
+          name: displayName,
           color: se.color,
-          icon: se.icon ?? pickEnvelopeIconForName(se.name, []),
+          icon: se.icon ?? pickEnvelopeIconForName(displayName, []),
           monthlyAllotment: se.monthlyAllotment ?? 0,
           allocationCadence: "monthly",
         })
@@ -1210,18 +1225,23 @@ export default function OnboardingPage() {
       const publicKey = secretKey ? generateKeyPairFromSeed(secretKey).publicKey : null
       const publicKeyHex = publicKey ? publicKeyToHex(publicKey) : null
       const accountUsesEncryption = Boolean(importCrypto)
+      let serverEnvelopes: Array<{
+        id: string
+        name: string
+        nameHash?: string | null
+        color: string
+        icon?: string | null
+        monthlyAllotment?: number
+        archived?: boolean
+        deletedAt?: string | null
+        systemRole?: string | null
+      }> = []
 
-      if (listForSync.some(e => !e.id)) {
+      if (listForSync.some(e => !e.id) || accountUsesEncryption) {
         const res = await fetch("/api/envelopes")
         if (res.ok) {
-          const server = await res.json() as Array<{
-            id: string
-            name: string
-            nameHash?: string | null
-            archived?: boolean
-            deletedAt?: string | null
-            systemRole?: string | null
-          }>
+          serverEnvelopes = await res.json() as typeof serverEnvelopes
+          const server = serverEnvelopes
           const byName = new Map<string, string>()
           for (const s of server) {
             if (!isOnboardingVisibleServerEnvelope(s)) continue
@@ -1243,6 +1263,18 @@ export default function OnboardingPage() {
               return matchedId ? { ...d, id: matchedId } : d
             }),
           )
+        }
+      }
+
+      if (accountUsesEncryption && secretKey && publicKey) {
+        const systemSav = serverEnvelopes.find(isSystemSavingsServerRow)
+        if (systemSav) {
+          listForSync = withSystemSavingsDraftForSync(listForSync, {
+            id: systemSav.id,
+            color: systemSav.color,
+            icon: systemSav.icon ?? null,
+            monthlyAllotment: systemSav.monthlyAllotment,
+          })
         }
       }
 
@@ -1288,14 +1320,22 @@ export default function OnboardingPage() {
         }>
       }
       const merged: DraftEnvelope[] = withoutSystemSavingsEnvelope(
-        data.envelopes.map((se, i) => ({
-          id: se.id,
-          name: se.name,
-          color: se.color,
-          icon: listForSync[i]?.icon ?? se.icon ?? pickEnvelopeIconForName(se.name, []),
-          monthlyAllotment: listForSync[i]?.monthlyAllotment ?? se.monthlyAllotment,
-          allocationCadence: listForSync[i]?.allocationCadence ?? "monthly",
-        })),
+        data.envelopes.map((se, i) => {
+          const plaintextFromSync = listForSync.find((d) => d.id === se.id)?.name
+          const displayName =
+            plaintextFromSync ??
+            (secretKey
+              ? decryptEnvelopeNameForDisplay(se.name, secretKey)
+              : se.name)
+          return {
+            id: se.id,
+            name: displayName,
+            color: se.color,
+            icon: listForSync[i]?.icon ?? se.icon ?? pickEnvelopeIconForName(displayName, []),
+            monthlyAllotment: listForSync[i]?.monthlyAllotment ?? se.monthlyAllotment,
+            allocationCadence: listForSync[i]?.allocationCadence ?? "monthly",
+          }
+        }),
       )
       enterAllocations(merged)
     } finally {
@@ -3452,6 +3492,7 @@ export default function OnboardingPage() {
                   value={privacyTierChoice}
                   onChange={setPrivacyTierChoice}
                   disabled={loading}
+                  fullE2eeFeatureEnabled={fullE2eeFeatureEnabled}
                 />
               </div>
               {setupApiError ? (
