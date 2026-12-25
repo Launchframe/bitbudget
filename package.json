@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "scripts": {
-    "build": "prisma generate && prisma migrate deploy && next build && node scripts/build-wallet-asset-manifest.mjs",
+    "build": "bash scripts/ensure-wallet-mpc-pkg.sh && prisma generate && prisma migrate deploy && next build && node scripts/build-wallet-asset-manifest.mjs",
     "dev": "next dev -p 3001",
     "lint": "eslint . --max-warnings 0",
     "start": "next start",

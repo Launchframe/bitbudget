@@ -6,14 +6,20 @@ export interface CosignerBinding {
   walletId: string
   network: string
   publicPackageHash: string
-  purpose?: "share" | "dkg-state" | "dkg-response"
+  purpose?: "share" | "dkg-state" | "dkg-response" | "repair-helper"
+  repairGrantId?: string
 }
 
 function aad(binding: CosignerBinding) {
   if (!binding.userId || !binding.walletId || !testNetworkSchema.safeParse(binding.network).success ||
       !/^[0-9a-f]{64}$/.test(binding.publicPackageHash)) throw new WalletError(400, "invalid-binding")
   const purpose = binding.purpose ?? "share"
-  if (!["share", "dkg-state", "dkg-response"].includes(purpose)) throw new WalletError(400, "invalid-binding")
+  if (!["share", "dkg-state", "dkg-response", "repair-helper"].includes(purpose)) throw new WalletError(400, "invalid-binding")
+  if (purpose === "repair-helper") {
+    if (!binding.repairGrantId || !/^[0-9a-f-]{36}$/.test(binding.repairGrantId)) throw new WalletError(400, "invalid-binding")
+    return Buffer.from(JSON.stringify(["bitbudget-wallet-B", 1, binding.userId, binding.walletId, binding.network, binding.publicPackageHash, purpose, binding.repairGrantId]))
+  }
+  if (binding.repairGrantId) throw new WalletError(400, "invalid-binding")
   return Buffer.from(JSON.stringify(["bitbudget-wallet-B", 1, binding.userId, binding.walletId, binding.network, binding.publicPackageHash, purpose]))
 }
 

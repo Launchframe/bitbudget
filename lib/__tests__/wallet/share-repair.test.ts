@@ -32,8 +32,19 @@ const output = Buffer.from("ab".repeat(32), "hex")
 const publicPackage = Buffer.from("cd".repeat(32), "hex")
 const publicPackageHash = createHash("sha256").update(publicPackage).digest("hex")
 
+let storedHelperState: Uint8Array | null = null
 class WasmRepairHelper {
+  static restoreState(bytes: Uint8Array) {
+    if (!storedHelperState || Buffer.compare(Buffer.from(storedHelperState), Buffer.from(bytes)) !== 0) {
+      throw new Error("helper-state-mismatch")
+    }
+    return new WasmRepairHelper()
+  }
   delta_for() { return new Uint8Array([1, 2]) }
+  export_state() {
+    storedHelperState = new Uint8Array([9, 9, 9])
+    return storedHelperState
+  }
   sigma() { return new Uint8Array([3, 4]) }
 }
 class WasmRefreshRound1 {
@@ -54,6 +65,7 @@ class WasmRefreshRound1 {
 }
 
 beforeEach(() => {
+  storedHelperState = null
   vi.resetAllMocks()
   vi.stubEnv("WALLET_WEBAUTHN_RP_ID", "localhost")
   vi.stubEnv("WALLET_WEBAUTHN_ORIGINS", origin)
@@ -96,16 +108,27 @@ describe("share repair", () => {
     expect(saved.where.encryptedShare).toBe(current.cosigner.encryptedShare)
     expect(saved.data).not.toHaveProperty("encryptedShare")
     expect(saved.data.repairState).toBeInstanceOf(Buffer)
+    expect(saved.data.repairHelperState).toBeInstanceOf(Buffer)
     expect(saved.data.repairShareCVerifiedAt).toBeInstanceOf(Date)
   })
 
-  it("returns sigma only from the sigma endpoint", async () => {
-    db.findWallet.mockResolvedValue(wallet(1))
+  it("returns sigma only from the sigma endpoint using stored helper state", async () => {
+    const helperState = wrapCosignerShare(new Uint8Array([9, 9, 9]), {
+      userId, walletId, network: "signet", purpose: "repair-helper",
+      publicPackageHash, repairGrantId: shareCGrantId,
+    })
+    storedHelperState = new Uint8Array([9, 9, 9])
+    db.findWallet.mockResolvedValue(wallet(1, {
+      repairHelperState: helperState,
+      repairExpiresAt: new Date(Date.now() + 60_000),
+    }))
     const result = await sigmaShareRepair(userId, walletId, origin, {
       shareCGrantId,
       deltaFromCHex: "0102",
     })
     expect(result.sigmaBHex).toBe("0304")
+    const cleared = db.updateCosigner.mock.calls.find((call) => call[0].data?.repairHelperState === null)
+    expect(cleared).toBeTruthy()
   })
 
   it("refuses a version 2 share when the spending passphrase is missing", async () => {

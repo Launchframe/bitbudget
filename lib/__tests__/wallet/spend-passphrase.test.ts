@@ -34,7 +34,7 @@ describe("spending passphrase seal", () => {
     const share = randomBytes(64)
     const salt = randomBytes(16)
     const sealed = await sealShare(share, "correct horse", salt)
-    expect(sealed[0]).toBe(2)
+    expect(sealed[0]).toBe(3)
     expect(Buffer.from(await openSealedShare(sealed, "correct horse")).equals(share)).toBe(true)
     await expect(openSealedShare(sealed, "wrong horse")).rejects.toThrow("passphrase-rejected")
     const salt2 = randomBytes(16)

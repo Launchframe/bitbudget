@@ -1,0 +1,1 @@
+ALTER TABLE "WalletCosigner" ADD COLUMN IF NOT EXISTS "repairHelperState" BYTEA;

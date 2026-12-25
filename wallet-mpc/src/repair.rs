@@ -47,6 +47,48 @@ impl RepairHelper {
         Ok(self.deltas.get(&peer.id()).ok_or(Error::Transcript)?.serialize())
     }
 
+    pub fn export_state(&self) -> Result<Zeroizing<Vec<u8>>> {
+        let mut bytes = Zeroizing::new(b"BitBudget-REPAIR\x01".to_vec());
+        bytes.push(self.participant as u8);
+        let count = self.deltas.len();
+        if count == 0 || count > 3 || bytes.len() + 4 > 16_384 {
+            return Err(Error::Transcript);
+        }
+        bytes.extend_from_slice(&(count as u32).to_le_bytes());
+        for (id, delta) in &self.deltas {
+            push(&mut bytes, &id.serialize())?;
+            push(&mut bytes, &delta.serialize())?;
+        }
+        Ok(bytes)
+    }
+
+    pub fn restore_state(bytes: &[u8]) -> Result<Self> {
+        let magic = b"BitBudget-REPAIR\x01";
+        if bytes.len() > 16_384 || bytes.len() <= magic.len() + 1 + 4 || !bytes.starts_with(magic) {
+            return Err(Error::Transcript);
+        }
+        let mut reader = Reader::rest(&bytes[magic.len()..]);
+        let participant_byte = reader.take(1)?[0];
+        let participant = Participant::try_from(participant_byte as u16)?;
+        let count = u32::from_le_bytes(reader.take(4)?.try_into().map_err(|_| Error::Transcript)?) as usize;
+        if count == 0 || count > 3 {
+            return Err(Error::Transcript);
+        }
+        let mut deltas = BTreeMap::new();
+        for _ in 0..count {
+            let id_bytes = reader.part()?;
+            let delta_bytes = reader.part()?;
+            let id = frost::Identifier::deserialize(id_bytes)?;
+            let delta = frost::keys::repairable::Delta::deserialize(delta_bytes)?;
+            deltas.insert(id, delta);
+        }
+        reader.finish()?;
+        if participant == Participant::A {
+            return Err(Error::Roster);
+        }
+        Ok(Self { participant, deltas })
+    }
+
     pub fn sigma(self, peer: Participant, peer_delta: &[u8]) -> Result<Vec<u8>> {
         if peer == self.participant || peer == Participant::A {
             return Err(Error::Roster);
@@ -221,12 +263,16 @@ fn push(bytes: &mut Vec<u8>, part: &[u8]) -> Result<()> {
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
+    fn rest(bytes: &'a [u8]) -> Self {
+        Self(bytes)
+    }
+
     fn open(bytes: &'a [u8]) -> Result<Self> {
         let magic = b"BitBudget-REFRESH\x01";
         if bytes.len() > 16_384 || !bytes.starts_with(magic) {
             return Err(Error::Transcript);
         }
-        Ok(Self(&bytes[magic.len()..]))
+        Ok(Self::rest(&bytes[magic.len()..]))
     }
 
     fn take(&mut self, length: usize) -> Result<&'a [u8]> {

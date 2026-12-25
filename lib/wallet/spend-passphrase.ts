@@ -12,6 +12,10 @@ import { bytesToHex, hexToBytes } from "@/lib/wallet/public-data-tools"
 export const SPEND_PASSPHRASE_ITERATIONS = 600_000
 export const SPEND_PASSPHRASE_MIN = 8
 export const SPEND_PASSPHRASE_MAX = 128
+/** Legacy inner seal: version byte 2 without AES-GCM additionalData. */
+export const SEALED_SHARE_VERSION_LEGACY = 2
+/** Current inner seal: version byte 3 binds salt via AES-GCM additionalData. */
+export const SEALED_SHARE_VERSION_AAD = 3
 
 export function normalizeSpendPassphrase(value: string): string {
   const trimmed = value.normalize("NFKC").trim()
@@ -67,7 +71,7 @@ function sealedAdditionalData(version: number, salt: Uint8Array): Uint8Array {
   return out
 }
 
-/** Version 2 inner envelope: version || salt || iv || AES-GCM(share). */
+/** Version 3 inner envelope: version || salt || iv || AES-GCM(share, aad=version||salt). */
 export async function sealShare(share: Uint8Array, passphrase: string, salt: Uint8Array): Promise<Uint8Array> {
   const keyBytes = await deriveSpendPassphraseKey(normalizeSpendPassphrase(passphrase), salt)
   try {
@@ -89,7 +93,7 @@ export async function sealShareWithDerivedKey(share: Uint8Array, passphrase: str
 export async function sealShareWithKey(share: Uint8Array, salt: Uint8Array, keyBytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
   if (salt.length !== 16 || !share.length || share.length > 16_384) throw new Error("passphrase-rejected")
   const shareBytes = ownedBytes(share)
-  const version = 2
+  const version = SEALED_SHARE_VERSION_AAD
   const aad = sealedAdditionalData(version, salt)
   try {
     const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"])
@@ -107,24 +111,51 @@ export async function sealShareWithKey(share: Uint8Array, salt: Uint8Array, keyB
   }
 }
 
-export async function openSealedShare(sealed: Uint8Array, passphrase: string): Promise<Uint8Array> {
-  if (sealed.length < 45 || sealed[0] !== 2) throw new Error("passphrase-rejected")
+async function decryptSealedShare(sealed: Uint8Array, passphrase: string, version: number, useAad: boolean): Promise<Uint8Array> {
   const salt = sealed.subarray(1, 17)
   const iv = ownedBytes(sealed.subarray(17, 29))
   const ciphertext = ownedBytes(sealed.subarray(29))
-  const version = sealed[0]
-  const aad = sealedAdditionalData(version, salt)
+  const aad = useAad ? sealedAdditionalData(version, salt) : null
   const keyBytes = await deriveSpendPassphraseKey(normalizeSpendPassphrase(passphrase), salt)
   try {
     const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["decrypt"])
-    return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: aad as Uint8Array<ArrayBuffer> }, key, ciphertext))
+    const params: AesGcmParams = { name: "AES-GCM", iv, tagLength: 128 }
+    if (aad) params.additionalData = aad as Uint8Array<ArrayBuffer>
+    return new Uint8Array(await crypto.subtle.decrypt(params, key, ciphertext))
   } catch {
     throw new Error("passphrase-rejected")
   } finally {
-    aad.fill(0)
+    aad?.fill(0)
     keyBytes.fill(0)
     iv.fill(0)
     ciphertext.fill(0)
+  }
+}
+
+export async function openSealedShare(sealed: Uint8Array, passphrase: string): Promise<Uint8Array> {
+  const version = sealed[0]
+  if (sealed.length < 45 || (version !== SEALED_SHARE_VERSION_LEGACY && version !== SEALED_SHARE_VERSION_AAD)) {
+    throw new Error("passphrase-rejected")
+  }
+  return decryptSealedShare(sealed, passphrase, version, version === SEALED_SHARE_VERSION_AAD)
+}
+
+/** Test and migration helper: build a legacy v2 ciphertext without AES-GCM additionalData. */
+export async function sealShareLegacyV2WithKey(share: Uint8Array, salt: Uint8Array, keyBytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+  if (salt.length !== 16 || !share.length || share.length > 16_384) throw new Error("passphrase-rejected")
+  const shareBytes = ownedBytes(share)
+  try {
+    const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"])
+    const iv = crypto.getRandomValues(new Uint8Array(12))
+    const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, tagLength: 128 }, key, shareBytes))
+    const out = new Uint8Array(1 + salt.length + iv.length + ciphertext.length)
+    out[0] = SEALED_SHARE_VERSION_LEGACY
+    out.set(salt, 1)
+    out.set(iv, 1 + salt.length)
+    out.set(ciphertext, 1 + salt.length + iv.length)
+    return out
+  } finally {
+    shareBytes.fill(0)
   }
 }
 

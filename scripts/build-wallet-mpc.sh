@@ -2,6 +2,12 @@ set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 WALLET="$ROOT/wallet-mpc"
+PKG="$WALLET/pkg"
+
+if [ -s "$PKG/wallet_mpc.js" ] && [ -s "$PKG/wallet_mpc_bg.wasm" ]; then
+  echo "wallet-mpc/pkg already present; skipping Docker build"
+  exit 0
+fi
 RUST_IMAGE='rust:1.94.1-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55'
 NODE_IMAGE='node:22.22.2-bookworm-slim@sha256:9f6d5975c7dca860947d3915877f85607946403fc55349f39b4bc3688448bb6e'
 IMAGE_TAG='bitbudget-wallet-mpc-wasm:rust1.94.1-bindgen0.2.114'
