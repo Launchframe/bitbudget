@@ -101,7 +101,7 @@ export function PinUnlockDialog({ encryptedPrivacyKey, privacyKeySalt, onUnlock,
         )}
 
         <p className="text-xs text-muted-foreground text-center max-w-sm">
-          Your data is encrypted end-to-end. This passphrase never leaves your device.
+          Your privacy key decrypts names and notes on this device. This passphrase never leaves your device.
         </p>
       </div>
     </div>

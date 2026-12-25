@@ -2,6 +2,9 @@
 
 import { useState, useMemo, useRef, useEffect, useCallback } from "react"
 import { useApp, type TransactionPrefill } from "@/lib/app-context"
+import { openSealedString } from "@/lib/client-sensitive-field"
+import { buildEncryptedPayeeAliasBody } from "@/lib/payee-alias-payload"
+import { uint8ToHex } from "@/lib/crypto"
 import type { TransactionType, Transaction } from "@/lib/data"
 import { formatUsdPrecise } from "@/lib/data"
 import { loadDraft, saveDraft, clearDraft } from "@/lib/draft-storage"
@@ -200,6 +203,8 @@ export function NewTransactionDialog() {
     addTag,
     refreshData,
     encryptForStorage,
+    getPrivacyPublicKey,
+    getPrivacySecretKey,
   } = useApp()
   const shortcuts = useTransactionShortcuts(transactionDialogOpen)
 
@@ -334,15 +339,17 @@ export function NewTransactionDialog() {
     fetch("/api/payee-aliases")
       .then((r) => (r.ok ? r.json() : []))
       .then((rows: { sourceNormalized: string; canonicalPayee: string }[]) => {
+        const secret = getPrivacySecretKey()
+        const locked = !secret
         setPayeeAliasRules(
           rows.map((row) => ({
-            sourceNormalized: row.sourceNormalized,
-            canonicalPayee: row.canonicalPayee,
+            sourceNormalized: openSealedString(row.sourceNormalized, secret, locked),
+            canonicalPayee: openSealedString(row.canonicalPayee, secret, locked),
           })),
         )
       })
       .catch(() => setPayeeAliasRules([]))
-  }, [transactionDialogOpen])
+  }, [transactionDialogOpen, getPrivacySecretKey])
 
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1)
@@ -564,13 +571,17 @@ export function NewTransactionDialog() {
     setAliasSaveBusy(true)
     setAliasSaveMessage(null)
     try {
+      const pub = getPrivacyPublicKey()
+      const aliasBody = await buildEncryptedPayeeAliasBody(
+        importSourcePayee,
+        payee.trim(),
+        encryptForStorage,
+        pub ? uint8ToHex(pub) : null,
+      )
       const res = await fetch("/api/payee-aliases", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sourceLabel: importSourcePayee,
-          canonicalPayee: payee.trim(),
-        }),
+        body: JSON.stringify(aliasBody),
       })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
@@ -807,14 +818,16 @@ export function NewTransactionDialog() {
     }
 
     if (saveAsShortcut) {
-      fetch("/api/shortcuts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          payee: savedPayee,
-          defaultAmount: Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : null,
-          envelopeId,
-        }),
+      void encryptForStorage(savedPayee).then((encPayee) => {
+        fetch("/api/shortcuts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            payee: encPayee,
+            defaultAmount: Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : null,
+            envelopeId,
+          }),
+        })
       })
     }
 

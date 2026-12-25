@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
+import {
+  assertClientEncryptedString,
+  hashStoredLabelKey,
+} from "@/lib/client-sensitive-field"
+import { loadUserClientEncryptionMeta } from "@/lib/user-client-encryption"
 
 export async function GET() {
   const session = await auth()
@@ -13,7 +18,7 @@ export async function GET() {
     orderBy: { name: "asc" },
   })
 
-  return NextResponse.json(tags.map(tag => ({ id: tag.id, name: tag.name })))
+  return NextResponse.json(tags.map((tag) => ({ id: tag.id, name: tag.name })))
 }
 
 export async function POST(req: NextRequest) {
@@ -22,14 +27,33 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
 
-  const { name } = await req.json()
+  const body = await req.json()
+  const { name, nameHash: nameHashIn } = body
   if (typeof name !== "string" || !name.trim()) {
     return NextResponse.json({ error: "Name is required" }, { status: 400 })
   }
 
+  const { requiresEncryption, publicKeyHex } = await loadUserClientEncryptionMeta(session.user.id)
   const trimmed = name.trim()
+  try {
+    assertClientEncryptedString(trimmed, { userHasEncryption: requiresEncryption, field: "name" })
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "Encryption required"
+    return NextResponse.json({ error: msg }, { status: 400 })
+  }
+
+  const nameHash =
+    typeof nameHashIn === "string" && nameHashIn.trim()
+      ? nameHashIn.trim()
+      : !requiresEncryption
+        ? hashStoredLabelKey(trimmed, publicKeyHex)
+        : ""
+  if (!nameHash) {
+    return NextResponse.json({ error: "nameHash is required" }, { status: 400 })
+  }
+
   const existing = await prisma.tag.findFirst({
-    where: { userId: session.user.id, name: trimmed },
+    where: { userId: session.user.id, nameHash },
   })
   if (existing) {
     return NextResponse.json({ id: existing.id, name: existing.name })
@@ -39,6 +63,7 @@ export async function POST(req: NextRequest) {
     data: {
       userId: session.user.id,
       name: trimmed,
+      nameHash,
     },
   })
 

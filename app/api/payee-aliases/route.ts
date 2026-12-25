@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { normalizePayeeKey } from "@/lib/payee-canonical"
+import {
+  assertClientEncryptedString,
+  hashStoredLabelKey,
+} from "@/lib/client-sensitive-field"
+import { loadUserClientEncryptionMeta } from "@/lib/user-client-encryption"
 
 const MAX_LEN = 200
 
@@ -41,42 +46,84 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid body" }, { status: 400 })
   }
 
-  const sourceLabel = typeof (body as { sourceLabel?: unknown }).sourceLabel === "string"
-    ? (body as { sourceLabel: string }).sourceLabel.trim()
-    : ""
-  const canonicalPayee = typeof (body as { canonicalPayee?: unknown }).canonicalPayee === "string"
-    ? (body as { canonicalPayee: string }).canonicalPayee.trim()
-    : ""
+  const { requiresEncryption, publicKeyHex } = await loadUserClientEncryptionMeta(session.user.id)
 
-  if (!sourceLabel || !canonicalPayee) {
+  const sourceLabelEnc =
+    typeof (body as { sourceNormalized?: unknown }).sourceNormalized === "string"
+      ? (body as { sourceNormalized: string }).sourceNormalized.trim()
+      : typeof (body as { sourceLabel?: unknown }).sourceLabel === "string"
+        ? (body as { sourceLabel: string }).sourceLabel.trim()
+        : ""
+  const canonicalPayee =
+    typeof (body as { canonicalPayee?: unknown }).canonicalPayee === "string"
+      ? (body as { canonicalPayee: string }).canonicalPayee.trim()
+      : ""
+  const sourceHashIn =
+    typeof (body as { sourceHash?: unknown }).sourceHash === "string"
+      ? (body as { sourceHash: string }).sourceHash.trim()
+      : ""
+
+  if (!sourceLabelEnc || !canonicalPayee) {
     return NextResponse.json(
-      { error: "sourceLabel and canonicalPayee are required" },
+      { error: "sourceNormalized (or sourceLabel) and canonicalPayee are required" },
       { status: 400 },
     )
   }
-  if (sourceLabel.length > MAX_LEN || canonicalPayee.length > MAX_LEN) {
+  if (sourceLabelEnc.length > MAX_LEN || canonicalPayee.length > MAX_LEN) {
     return NextResponse.json({ error: "Field too long" }, { status: 400 })
   }
 
-  const sourceNormalized = normalizePayeeKey(sourceLabel)
-  if (sourceNormalized.length < 2) {
-    return NextResponse.json({ error: "sourceLabel too short after normalization" }, { status: 400 })
+  try {
+    assertClientEncryptedString(sourceLabelEnc, {
+      userHasEncryption: requiresEncryption,
+      field: "sourceNormalized",
+    })
+    assertClientEncryptedString(canonicalPayee, {
+      userHasEncryption: requiresEncryption,
+      field: "canonicalPayee",
+    })
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "Encryption required"
+    return NextResponse.json({ error: msg }, { status: 400 })
+  }
+
+  let sourceHash = sourceHashIn
+  if (!sourceHash && !requiresEncryption) {
+    const sourcePlainHint =
+      typeof (body as { sourceLabel?: unknown }).sourceLabel === "string"
+        ? normalizePayeeKey((body as { sourceLabel: string }).sourceLabel)
+        : ""
+    if (sourcePlainHint.length >= 2) {
+      sourceHash = hashStoredLabelKey(sourcePlainHint, publicKeyHex)
+    }
+  }
+  if (!sourceHash) {
+    return NextResponse.json({ error: "sourceHash is required" }, { status: 400 })
+  }
+  if (
+    requiresEncryption &&
+    typeof (body as { sourceLabel?: unknown }).sourceLabel === "string" &&
+    (body as { sourceLabel: string }).sourceLabel.trim()
+  ) {
+    return NextResponse.json({ error: "sourceLabel plaintext is not accepted" }, { status: 400 })
   }
 
   const row = await prisma.payeeDisplayAlias.upsert({
     where: {
-      userId_sourceNormalized: {
+      userId_sourceHash: {
         userId: session.user.id,
-        sourceNormalized,
+        sourceHash,
       },
     },
     create: {
       userId: session.user.id,
-      sourceNormalized,
+      sourceHash,
+      sourceNormalized: sourceLabelEnc,
       canonicalPayee,
     },
     update: {
       canonicalPayee,
+      sourceNormalized: sourceLabelEnc,
     },
   })
 

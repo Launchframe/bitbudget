@@ -1944,7 +1944,7 @@ export default function OnboardingPage() {
                   </div>
                 </div>
                 <p className="text-sm text-muted-foreground leading-relaxed">
-                  BitBudget uses your Nostr identity to encrypt your data end-to-end. Your private key never leaves your Nostr extension.
+                  BitBudget uses your Nostr identity to encrypt sensitive budgeting names and notes on your device. Your Nostr secret never leaves your extension.
                 </p>
                 <div className="flex gap-3">
                   <button

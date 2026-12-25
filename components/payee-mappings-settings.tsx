@@ -17,11 +17,20 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Trash2, Link2, Loader2, X, ChevronDown } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { openSealedString } from "@/lib/client-sensitive-field"
+import { buildEncryptedPayeeAliasBody } from "@/lib/payee-alias-payload"
+import { uint8ToHex } from "@/lib/crypto"
 
 type AliasRow = { id: string; sourceNormalized: string; canonicalPayee: string }
 
 export function PayeeMappingsSettings() {
-  const { activeTransactions, currentUserId } = useApp()
+  const {
+    activeTransactions,
+    currentUserId,
+    encryptForStorage,
+    getPrivacyPublicKey,
+    getPrivacySecretKey,
+  } = useApp()
   const [aliases, setAliases] = useState<AliasRow[]>([])
   const [ignored, setIgnored] = useState<Set<string>>(() => new Set())
   const [loading, setLoading] = useState(true)
@@ -53,10 +62,19 @@ export function PayeeMappingsSettings() {
     setLoading(true)
     fetch("/api/payee-aliases")
       .then((r) => (r.ok ? r.json() : []))
-      .then((rows: AliasRow[]) => setAliases(Array.isArray(rows) ? rows : []))
+      .then((rows: AliasRow[]) => {
+        const secret = getPrivacySecretKey()
+        const locked = !secret
+        const decrypted = (Array.isArray(rows) ? rows : []).map((row) => ({
+          ...row,
+          sourceNormalized: openSealedString(row.sourceNormalized, secret, locked),
+          canonicalPayee: openSealedString(row.canonicalPayee, secret, locked),
+        }))
+        setAliases(decrypted)
+      })
       .catch(() => setAliases([]))
       .finally(() => setLoading(false))
-  }, [])
+  }, [getPrivacySecretKey])
 
   useEffect(() => {
     loadAliases()
@@ -96,10 +114,17 @@ export function PayeeMappingsSettings() {
     }
     setFormBusy(true)
     try {
+      const pub = getPrivacyPublicKey()
+      const aliasBody = await buildEncryptedPayeeAliasBody(
+        src,
+        canon,
+        encryptForStorage,
+        pub ? uint8ToHex(pub) : null,
+      )
       const res = await fetch("/api/payee-aliases", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sourceLabel: src, canonicalPayee: canon }),
+        body: JSON.stringify(aliasBody),
       })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
@@ -131,13 +156,17 @@ export function PayeeMappingsSettings() {
       let savedCount = 0
       for (const v of cluster.variants) {
         if (normalizePayeeKey(v.displayName) === normalizePayeeKey(canonicalDisplay)) continue
+        const pub = getPrivacyPublicKey()
+        const aliasBody = await buildEncryptedPayeeAliasBody(
+          v.displayName,
+          canonicalDisplay,
+          encryptForStorage,
+          pub ? uint8ToHex(pub) : null,
+        )
         const res = await fetch("/api/payee-aliases", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            sourceLabel: v.displayName,
-            canonicalPayee: canonicalDisplay,
-          }),
+          body: JSON.stringify(aliasBody),
         })
         if (!res.ok) {
           const err = await res.json().catch(() => ({}))

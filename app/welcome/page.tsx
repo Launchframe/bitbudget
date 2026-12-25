@@ -72,8 +72,8 @@ export default function WelcomePage() {
           />
           <FeatureCard
             icon={<Shield className="h-6 w-6 text-[#22C55E]" />}
-            title="End-to-End Encrypted"
-            description="Your financial data is encrypted before it leaves your browser. Not even we can read it. Your data stays yours."
+            title="Privacy-first by default"
+            description="Standard mode encrypts payees, envelope and tag names, notes, and plans on your device. Optional full end-to-end encryption also seals amounts and dates."
           />
         </div>
       </section>
@@ -85,7 +85,7 @@ export default function WelcomePage() {
         </h2>
         <div className="flex flex-col gap-8">
           {[
-            { step: "1", title: "Sign in securely", description: "Use your email, Google, or GitHub account. Your data is encrypted end-to-end — only you can read it." },
+            { step: "1", title: "Sign in securely", description: "Use your email, Google, or GitHub account. Pick standard or full end-to-end encryption for how much stays readable on our servers." },
             { step: "2", title: "Set up your budget", description: "Enter your income and create envelopes for your spending categories. Allocate every dollar before it's spent." },
             { step: "3", title: "Track transactions", description: "Record expenses as they happen or import your history from a CSV file. Stay on top of your spending in real time." },
             { step: "4", title: "Build better habits", description: "Review your spending trends and see where adjustments can help you save more and stress less." },
@@ -127,7 +127,7 @@ export default function WelcomePage() {
         <div className="flex flex-col items-center gap-3">
           <BitbudgetLogo variant="vanilla" />
           <p className="text-xs text-muted-foreground">
-            Open-source budgeting app. Your data is encrypted end-to-end.
+            Open-source budgeting app. Sensitive names and notes are encrypted on your device before sync.
           </p>
           <div className="flex flex-col items-center gap-2 sm:flex-row sm:gap-4">
             <Link href="/faq" prefetch={false} className="text-xs text-muted-foreground/60 hover:text-muted-foreground transition-colors">FAQ</Link>

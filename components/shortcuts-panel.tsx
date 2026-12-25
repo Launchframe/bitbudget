@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/sheet"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
+import { openSealedString } from "@/lib/client-sensitive-field"
 
 export interface TransactionShortcut {
   id: string
@@ -24,15 +25,26 @@ export interface TransactionShortcut {
 const SHORTCUTS_INLINE_MAX = 10
 
 export function useTransactionShortcuts(dialogOpen: boolean): TransactionShortcut[] {
+  const { getPrivacySecretKey } = useApp()
   const [shortcuts, setShortcuts] = useState<TransactionShortcut[]>([])
 
   useEffect(() => {
     if (dialogOpen) {
       fetch("/api/shortcuts")
         .then((r) => (r.ok ? r.json() : []))
-        .then(setShortcuts)
+        .then((rows: TransactionShortcut[]) => {
+          const secret = getPrivacySecretKey()
+          const locked = !secret
+          setShortcuts(
+            (Array.isArray(rows) ? rows : []).map((s) => ({
+              ...s,
+              payee: openSealedString(s.payee, secret, locked),
+              label: s.label ? openSealedString(s.label, secret, locked) : null,
+            })),
+          )
+        })
     }
-  }, [dialogOpen])
+  }, [dialogOpen, getPrivacySecretKey])
 
   return shortcuts
 }
