@@ -5,6 +5,7 @@ import {
   PRIVACY_ENCRYPTED_AT_REST,
   PRIVACY_NETWORK_CALLS,
   PRIVACY_NOT_ENCRYPTED_FROM_SERVER_VIEW,
+  PRIVACY_POLICY_LAST_UPDATED,
   PRIVACY_THIRD_PARTY_DOMAINS,
   PRIVACY_USAGE,
 } from "@/lib/privacy-policy-content"
@@ -19,6 +20,10 @@ const ALL_BLOBS = [
 ].join("\n")
 
 describe("privacy policy content", () => {
+  it("uses the current last-updated date", () => {
+    expect(PRIVACY_POLICY_LAST_UPDATED).toBe("December 24, 2026")
+  })
+
   it("documents major integrations found in code", () => {
     expect(ALL_BLOBS).toMatch(/Vercel Analytics/i)
     expect(ALL_BLOBS).toMatch(/Sentry/i)

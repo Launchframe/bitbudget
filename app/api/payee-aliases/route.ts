@@ -1,9 +1,23 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
+import { looksLikeAsymmetricCiphertext } from "@/lib/crypto"
 import { normalizePayeeKey } from "@/lib/payee-canonical"
+import {
+  ALIAS_LOOKUP_PREFIX,
+  legacyPayeeAliasLookupKey,
+} from "@/lib/payee-alias-storage"
 
-const MAX_LEN = 200
+const MAX_PLAINTEXT_LEN = 200
+const MAX_CIPHER_LEN = 12_000
+
+function validateStoredField(value: string): string | null {
+  const cipher = looksLikeAsymmetricCiphertext(value)
+  const max = cipher ? MAX_CIPHER_LEN : MAX_PLAINTEXT_LEN
+  if (!value || value.length > max) return "Field too long"
+  if (cipher && value.length < 48) return "Invalid ciphertext"
+  return null
+}
 
 export async function GET() {
   const session = await auth()
@@ -19,6 +33,7 @@ export async function GET() {
   return NextResponse.json(
     rows.map((r) => ({
       id: r.id,
+      sourceLookupKey: r.sourceLookupKey,
       sourceNormalized: r.sourceNormalized,
       canonicalPayee: r.canonicalPayee,
     })),
@@ -41,41 +56,72 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid body" }, { status: 400 })
   }
 
-  const sourceLabel = typeof (body as { sourceLabel?: unknown }).sourceLabel === "string"
-    ? (body as { sourceLabel: string }).sourceLabel.trim()
-    : ""
-  const canonicalPayee = typeof (body as { canonicalPayee?: unknown }).canonicalPayee === "string"
-    ? (body as { canonicalPayee: string }).canonicalPayee.trim()
-    : ""
+  const raw = body as Record<string, unknown>
+  let sourceLookupKey: string
+  let sourceNormalized: string
+  let canonicalPayee: string
 
-  if (!sourceLabel || !canonicalPayee) {
-    return NextResponse.json(
-      { error: "sourceLabel and canonicalPayee are required" },
-      { status: 400 },
-    )
-  }
-  if (sourceLabel.length > MAX_LEN || canonicalPayee.length > MAX_LEN) {
-    return NextResponse.json({ error: "Field too long" }, { status: 400 })
-  }
+  const encCanonical =
+    typeof raw.canonicalPayee === "string" ? raw.canonicalPayee.trim() : ""
+  const encSourceNorm =
+    typeof raw.sourceNormalized === "string" ? raw.sourceNormalized.trim() : ""
+  const lookupFromClient =
+    typeof raw.sourceLookupKey === "string" ? raw.sourceLookupKey.trim() : ""
 
-  const sourceNormalized = normalizePayeeKey(sourceLabel)
-  if (sourceNormalized.length < 2) {
-    return NextResponse.json({ error: "sourceLabel too short after normalization" }, { status: 400 })
+  if (looksLikeAsymmetricCiphertext(encCanonical)) {
+    if (!lookupFromClient.startsWith(ALIAS_LOOKUP_PREFIX)) {
+      return NextResponse.json({ error: "sourceLookupKey required for encrypted alias" }, { status: 400 })
+    }
+    if (!looksLikeAsymmetricCiphertext(encSourceNorm)) {
+      return NextResponse.json({ error: "Encrypted sourceNormalized required" }, { status: 400 })
+    }
+    for (const field of [lookupFromClient, encSourceNorm, encCanonical]) {
+      const err = validateStoredField(field)
+      if (err) return NextResponse.json({ error: err }, { status: 400 })
+    }
+    sourceLookupKey = lookupFromClient
+    sourceNormalized = encSourceNorm
+    canonicalPayee = encCanonical
+  } else {
+    const sourceLabel =
+      typeof raw.sourceLabel === "string" ? raw.sourceLabel.trim() : ""
+    const canonicalPlain = encCanonical
+    if (!sourceLabel || !canonicalPlain) {
+      return NextResponse.json(
+        { error: "sourceLabel and canonicalPayee are required" },
+        { status: 400 },
+      )
+    }
+    if (
+      sourceLabel.length > MAX_PLAINTEXT_LEN ||
+      canonicalPlain.length > MAX_PLAINTEXT_LEN
+    ) {
+      return NextResponse.json({ error: "Field too long" }, { status: 400 })
+    }
+    const norm = normalizePayeeKey(sourceLabel)
+    if (norm.length < 2) {
+      return NextResponse.json({ error: "sourceLabel too short after normalization" }, { status: 400 })
+    }
+    sourceLookupKey = legacyPayeeAliasLookupKey(norm)
+    sourceNormalized = norm
+    canonicalPayee = canonicalPlain
   }
 
   const row = await prisma.payeeDisplayAlias.upsert({
     where: {
-      userId_sourceNormalized: {
+      userId_sourceLookupKey: {
         userId: session.user.id,
-        sourceNormalized,
+        sourceLookupKey,
       },
     },
     create: {
       userId: session.user.id,
+      sourceLookupKey,
       sourceNormalized,
       canonicalPayee,
     },
     update: {
+      sourceNormalized,
       canonicalPayee,
     },
   })
@@ -83,6 +129,7 @@ export async function POST(req: NextRequest) {
   return NextResponse.json(
     {
       id: row.id,
+      sourceLookupKey: row.sourceLookupKey,
       sourceNormalized: row.sourceNormalized,
       canonicalPayee: row.canonicalPayee,
     },

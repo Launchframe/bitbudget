@@ -45,6 +45,8 @@ import {
   type PayeeAliasRule,
   type PayeeCandidate,
 } from "@/lib/payee-canonical"
+import { fetchDecryptedPayeeAliases, postPayeeAliasUpsert } from "@/lib/payee-alias-storage"
+import { prepareShortcutSensitiveFields } from "@/lib/transaction-shortcut-storage"
 import { findCollidingTransaction } from "@/lib/transaction-dedup"
 import {
   dateInputValueFromTransactionDate,
@@ -201,6 +203,7 @@ export function NewTransactionDialog() {
     addTag,
     refreshData,
     encryptForStorage,
+    withPrivacyKey,
   } = useApp()
   const shortcuts = useTransactionShortcuts(transactionDialogOpen)
 
@@ -332,18 +335,10 @@ export function NewTransactionDialog() {
 
   useEffect(() => {
     if (!transactionDialogOpen) return
-    fetch("/api/payee-aliases")
-      .then((r) => (r.ok ? r.json() : []))
-      .then((rows: { sourceNormalized: string; canonicalPayee: string }[]) => {
-        setPayeeAliasRules(
-          rows.map((row) => ({
-            sourceNormalized: row.sourceNormalized,
-            canonicalPayee: row.canonicalPayee,
-          })),
-        )
-      })
+    fetchDecryptedPayeeAliases(withPrivacyKey)
+      .then((rows) => setPayeeAliasRules(rows))
       .catch(() => setPayeeAliasRules([]))
-  }, [transactionDialogOpen])
+  }, [transactionDialogOpen, withPrivacyKey])
 
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1)
@@ -565,28 +560,17 @@ export function NewTransactionDialog() {
     setAliasSaveBusy(true)
     setAliasSaveMessage(null)
     try {
-      const res = await fetch("/api/payee-aliases", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sourceLabel: importSourcePayee,
-          canonicalPayee: payee.trim(),
-        }),
+      const res = await postPayeeAliasUpsert(importSourcePayee, payee.trim(), {
+        encryptForStorage,
+        withPrivacyKey,
       })
       if (!res.ok) {
         const err = await res.json().catch(() => ({}))
         setAliasSaveMessage(typeof err.error === "string" ? err.error : "Could not save mapping")
         return
       }
-      const row = (await res.json()) as { sourceNormalized: string; canonicalPayee: string }
-      setPayeeAliasRules((prev) => {
-        const next = prev.filter((a) => a.sourceNormalized !== row.sourceNormalized)
-        next.push({
-          sourceNormalized: row.sourceNormalized,
-          canonicalPayee: row.canonicalPayee,
-        })
-        return next
-      })
+      const rules = await fetchDecryptedPayeeAliases(withPrivacyKey)
+      setPayeeAliasRules(rules)
       setAliasSaveMessage("Saved for future imports.")
     } finally {
       setAliasSaveBusy(false)
@@ -808,15 +792,22 @@ export function NewTransactionDialog() {
     }
 
     if (saveAsShortcut) {
-      fetch("/api/shortcuts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          payee: savedPayee,
-          defaultAmount: Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : null,
-          envelopeId,
-        }),
-      })
+      void (async () => {
+        const { payee: encPayee } = await prepareShortcutSensitiveFields(
+          savedPayee,
+          null,
+          encryptForStorage,
+        )
+        fetch("/api/shortcuts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            payee: encPayee,
+            defaultAmount: Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : null,
+            envelopeId,
+          }),
+        })
+      })()
     }
 
     clearDraft(DRAFT_KEY)

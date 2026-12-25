@@ -31,6 +31,7 @@ import type { PayeeMatchCandidate } from "@/lib/transaction-dedup"
 import { clearDraft, loadDraft, saveDraft } from "@/lib/draft-storage"
 import type { PayeeAliasRule } from "@/lib/payee-canonical"
 import { matchLongestAlias, normalizePayeeKey } from "@/lib/payee-canonical"
+import { fetchDecryptedPayeeAliases, postPayeeAliasUpsert } from "@/lib/payee-alias-storage"
 import { analyzeCreditRouting } from "@/lib/import-credit-routing"
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -225,7 +226,7 @@ export function StatementImporterDialog({
   initialData?: StatementImporterPrefill | null
   pendingBatchId?: string | null
 }) {
-  const { state, navigateTo, hasPremiumFeatures } = useApp()
+  const { state, navigateTo, hasPremiumFeatures, encryptForStorage, withPrivacyKey } = useApp()
   const monthlyIncome = state.monthlyIncome ?? 0
 
   // ── Core step/file state ──
@@ -495,6 +496,13 @@ export function StatementImporterDialog({
     [onOpenChange, reset],
   )
 
+  const loadAliases = useCallback(async () => {
+    try {
+      const rules = await fetchDecryptedPayeeAliases(withPrivacyKey)
+      setLoadedAliases(rules)
+    } catch {}
+  }, [withPrivacyKey])
+
   // ─── Draft hydration ─────────────────────────────────────────────────────────
   useEffect(() => {
     if (!open) { openHydratedRef.current = false; return }
@@ -525,7 +533,7 @@ export function StatementImporterDialog({
       void loadEnvelopes()
       void loadAliases()
     }
-  }, [open, initialData, pendingBatchId])
+  }, [open, initialData, pendingBatchId, loadAliases])
 
   // ─── Draft persistence ───────────────────────────────────────────────────────
   useEffect(() => {
@@ -556,8 +564,7 @@ export function StatementImporterDialog({
       void loadEnvelopes()
       void loadAliases()
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [initialData, loadAliases])
 
   // ─── Load pending batch (email forwarding mode) ───────────────────────────────
   useEffect(() => {
@@ -589,7 +596,7 @@ export function StatementImporterDialog({
       }
     }
     void loadPendingBatch()
-  }, [pendingBatchId, open])
+  }, [pendingBatchId, open, loadAliases])
 
   // ─── Undo countdown ──────────────────────────────────────────────────────────
   useEffect(() => {
@@ -625,13 +632,6 @@ export function StatementImporterDialog({
     try {
       const res = await fetch("/api/envelopes")
       if (res.ok) setEnvelopes(await res.json() as ExistingEnvelope[])
-    } catch {}
-  }
-
-  async function loadAliases() {
-    try {
-      const res = await fetch("/api/payee-aliases")
-      if (res.ok) setLoadedAliases(await res.json() as PayeeAliasRule[])
     } catch {}
   }
 
@@ -999,10 +999,9 @@ export function StatementImporterDialog({
         for (const [source, canonical] of Object.entries(localAliases)) {
           const alreadyLoaded = loadedAliases.some(a => a.sourceNormalized === normalizePayeeKey(source) && a.canonicalPayee === canonical)
           if (!alreadyLoaded) {
-            await fetch("/api/payee-aliases", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ sourceLabel: source, canonicalPayee: canonical }),
+            await postPayeeAliasUpsert(source, canonical, {
+              encryptForStorage,
+              withPrivacyKey,
             }).catch(() => {})
           }
         }

@@ -11,6 +11,7 @@ export const PRIVACY_POLICY_INTRO =
 export const PRIVACY_ENCRYPTED_AT_REST = [
   "Transaction payee names and transaction notes (encrypted in your browser before they are saved).",
   "Recurring rule payee names and notes (same client-side encryption).",
+  "Payee name mappings (import descriptors and your preferred payee labels) and transaction shortcuts (payee and optional shortcut label), encrypted in your browser like transaction payees.",
   "Transactions created by server-side import or capture flows: payee and note text is encrypted with your account public key so only your signed-in client can decrypt it.",
   "Financial Runway journal entries: the server stores only ciphertext in encryptedBody and never decrypts it.",
   "Shared shopping list payloads (list metadata, aliases, receipts, and related fields) are encrypted for your group key before sync.",
@@ -21,8 +22,11 @@ export const PRIVACY_NOT_ENCRYPTED_FROM_SERVER_VIEW = [
   "Account identifiers: email address, Nostr public key (npub), OAuth provider account ids when linked, display name, and profile image URL.",
   "Budget structure and settings: monthly income, pay cadence, envelope names, colors, icons, tags, archive flags, display preferences, subscription tier, onboarding progress, reminder settings, and communication preferences.",
   "Transaction metadata needed to run the app: amount, date, type, envelope assignment, tags, import source, timestamps, recurring cadence, and optional Bitcoin opportunity-cost fields when you enable them.",
-  "Integration and operations data when you opt in: Plaid item and account metadata and access tokens, connected email or SMS capture tokens, push subscription endpoints, import deduplication ids, referral records, survey responses, sign-in codes, session records, admin audit logs, and cached Bitcoin/USD prices used for charts.",
-  "Low-friction capture can store processing metadata that is not payee/note ciphertext, such as parser confidence, suggested envelope ids, Plaid merchant category codes, and short snippets from a receipt or email to help you review a pending transaction.",
+  "Integration and operations data when you opt in: Plaid item and account metadata (including institution and account names and stored balance snapshots), access tokens, connected email or SMS capture tokens, push subscription endpoints, import deduplication ids, referral records, survey responses, sign-in codes, session records, admin audit logs, and cached Bitcoin/USD prices used for charts.",
+  "Low-friction capture stores pending transaction review rows in plaintext on our servers (payee, notes, and short snippets from a receipt or email in rawInput) until you confirm or dismiss them, plus parser confidence, suggested envelope ids, and Plaid merchant category codes.",
+  "Financial Runway plan settings (including planned line and scenario labels inside JSON fields, income and cash override amounts) and Bitcoin-backed loan labels and loan amount fields are stored in plaintext for forecasting features.",
+  "Pending bitcoin sale records (proceeds and mark price) and admin-approved receipt sender display names are stored in plaintext for operations.",
+  "Receipt sender review queue rows may include a sample payee string from an inbound message to help admins approve new senders.",
 ] as const
 
 export const PRIVACY_BROWSER_STORAGE = [

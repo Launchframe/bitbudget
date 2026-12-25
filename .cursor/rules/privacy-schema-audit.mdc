@@ -1,0 +1,16 @@
+---
+description: Keep Prisma sensitive columns aligned with client encryption and privacy policy
+globs:
+  - prisma/schema.prisma
+  - lib/privacy-policy-content.ts
+  - lib/privacy-schema-allowlist.ts
+  - lib/privacy-schema-audit.ts
+---
+
+When adding or changing `prisma/schema.prisma` fields that can hold payee names, labels, notes, balances, receipt text, loan/runway data, or similar:
+
+1. Prefer **client-side asymmetric encryption** (same pattern as `Transaction.payee`) for user-entered merchant text.
+2. If plaintext is intentional, add the field to `PLAINTEXT_SENSITIVE_ALLOWLIST` in `lib/privacy-schema-allowlist.ts` **and** disclose it in `lib/privacy-policy-content.ts` using the same `policySnippet` text.
+3. Run `pnpm exec vitest run lib/__tests__/privacy-schema-audit.test.ts` — CI fails on drift.
+
+Client-encrypted columns belong in `CLIENT_ENCRYPTED_FIELDS`; never store reversible payee text server-side without one of the two paths above.

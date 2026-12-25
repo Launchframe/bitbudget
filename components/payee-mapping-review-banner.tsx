@@ -15,13 +15,13 @@ import {
   loadIgnoredPayeeMappingSuggestions,
   requestSettingsPayeeMappingsTab,
 } from "@/lib/payee-mapping-dismissals"
+import { fetchDecryptedPayeeAliases, postPayeeAliasUpsert } from "@/lib/payee-alias-storage"
 import { Label } from "@/components/ui/label"
 import { ChevronDown, ChevronUp, Link2, Loader2 } from "lucide-react"
 
-type AliasRow = { id: string; sourceNormalized: string; canonicalPayee: string }
-
 export function PayeeMappingReviewBanner() {
-  const { activeTransactions, currentUserId, navigateTo } = useApp()
+  const { activeTransactions, currentUserId, navigateTo, encryptForStorage, withPrivacyKey } =
+    useApp()
   const [aliases, setAliases] = useState<PayeeAliasRule[]>([])
   const [aliasesLoading, setAliasesLoading] = useState(true)
   const [ignored, setIgnored] = useState<Set<string>>(() => new Set())
@@ -31,20 +31,11 @@ export function PayeeMappingReviewBanner() {
 
   const loadAliases = useCallback(() => {
     setAliasesLoading(true)
-    fetch("/api/payee-aliases")
-      .then((r) => (r.ok ? r.json() : []))
-      .then((rows: AliasRow[]) => {
-        const list = Array.isArray(rows) ? rows : []
-        setAliases(
-          list.map((a) => ({
-            sourceNormalized: a.sourceNormalized,
-            canonicalPayee: a.canonicalPayee,
-          })),
-        )
-      })
+    fetchDecryptedPayeeAliases(withPrivacyKey)
+      .then((list) => setAliases(list))
       .catch(() => setAliases([]))
       .finally(() => setAliasesLoading(false))
-  }, [])
+  }, [withPrivacyKey])
 
   useEffect(() => {
     loadAliases()
@@ -79,13 +70,9 @@ export function PayeeMappingReviewBanner() {
     try {
       for (const v of cluster.variants) {
         if (normalizePayeeKey(v.displayName) === normalizePayeeKey(canonicalDisplay)) continue
-        const res = await fetch("/api/payee-aliases", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            sourceLabel: v.displayName,
-            canonicalPayee: canonicalDisplay,
-          }),
+        const res = await postPayeeAliasUpsert(v.displayName, canonicalDisplay, {
+          encryptForStorage,
+          withPrivacyKey,
         })
         if (!res.ok) {
           const err = await res.json().catch(() => ({}))
