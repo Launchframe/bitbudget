@@ -69,6 +69,7 @@ import {
   isTxnIndexedDbAvailable,
   maxUpdatedAtIso,
   MEMO_KEYS,
+  clampSyncCursorIso,
   mergeLastSyncIso,
   mergeTransactionBatch,
   processApiTransactions,
@@ -78,6 +79,13 @@ import {
   setMemo,
   startDateForRecentWindow,
 } from "@/lib/txn-cache"
+import { PRIVACY_TIER_FULL_E2EE } from "@/lib/privacy-tier"
+import {
+  buildEncryptedPendingConfirmBody,
+  buildEncryptedTransactionPostBody,
+  hydratePendingFromApi,
+} from "@/lib/transaction-api-client"
+import { isEncryptedSplitRow } from "@/lib/transaction-record-crypto"
 import { filterTransactionsForActiveLedger } from "@/lib/envelope-ledger-visibility"
 import { syncUserPublicKey } from "@/lib/sync-user-public-key"
 import { transactionSyncUserMessage } from "@/lib/transaction-sync-user-message"
@@ -135,7 +143,7 @@ function maxUpdatedAtFromApiRows(rows: ApiTransactionRow[]): string | null {
     const u = r.updatedAt ?? `${r.date}T12:00:00.000Z`
     if (u > max) max = u
   }
-  return max
+  return clampSyncCursorIso(max)
 }
 
 interface EncryptionState {
@@ -357,31 +365,52 @@ function decryptPendingRecords(
   records: PendingTransaction[],
   secretKey: Uint8Array | null,
 ): PendingTransaction[] {
+  return records.map((t) => {
+    const splitRow = t as PendingTransaction & {
+      encryptedPayload?: string | null
+      encryptionVersion?: number
+    }
+    if (isEncryptedSplitRow(splitRow)) {
+      if (!secretKey) {
+        return {
+          ...t,
+          payee: ENCRYPTED_DISPLAY,
+          notes: t.notes != null ? ENCRYPTED_DISPLAY : t.notes,
+        }
+      }
+      return hydratePendingFromApi(splitRow, secretKey)
+    }
+    return decryptStandardPendingRecord(t, secretKey)
+  })
+}
+
+function decryptStandardPendingRecord(
+  t: PendingTransaction,
+  secretKey: Uint8Array | null,
+): PendingTransaction {
   if (!secretKey) {
-    return records.map((t) => ({
+    return {
       ...t,
       payee: looksLikeAsymmetricCiphertext(t.payee) ? ENCRYPTED_DISPLAY : t.payee,
       notes:
         t.notes != null && looksLikeAsymmetricCiphertext(t.notes) ? ENCRYPTED_DISPLAY : t.notes,
-    }))
+    }
   }
-  return records.map((t) => {
-    let payee = t.payee
-    let notes = t.notes
+  let payee = t.payee
+  let notes = t.notes
+  try {
+    payee = decryptFieldAsymmetric(t.payee, secretKey)
+  } catch {
+    payee = looksLikeAsymmetricCiphertext(t.payee) ? ENCRYPTED_DISPLAY : t.payee
+  }
+  if (t.notes) {
     try {
-      payee = decryptFieldAsymmetric(t.payee, secretKey)
+      notes = decryptFieldAsymmetric(t.notes, secretKey)
     } catch {
-      payee = looksLikeAsymmetricCiphertext(t.payee) ? ENCRYPTED_DISPLAY : t.payee
+      notes = looksLikeAsymmetricCiphertext(t.notes) ? ENCRYPTED_DISPLAY : t.notes
     }
-    if (t.notes) {
-      try {
-        notes = decryptFieldAsymmetric(t.notes, secretKey)
-      } catch {
-        notes = looksLikeAsymmetricCiphertext(t.notes) ? ENCRYPTED_DISPLAY : t.notes
-      }
-    }
-    return { ...t, payee, notes }
-  })
+  }
+  return { ...t, payee, notes }
 }
 
 function decryptRecurringRules(
@@ -492,6 +521,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const isPopstate = useRef(false)
 
   const privacyKeyRef = useRef<Uint8Array | null>(null)
+  const privacyTierRef = useRef<"standard" | "full_e2ee">("standard")
   const publicKeyRef = useRef<Uint8Array | null>(null)
   /** True while user has wrapped privacy key but has not unlocked this session (avoid showing encrypted pending as gibberish). */
   const pendingLockedRef = useRef(false)
@@ -671,6 +701,10 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
       setSubscriptionTier(
         settings.subscriptionTier === "premium" ? "premium" : "free",
       )
+      privacyTierRef.current =
+        (settings as { privacyTier?: string }).privacyTier === PRIVACY_TIER_FULL_E2EE
+          ? PRIVACY_TIER_FULL_E2EE
+          : "standard"
       const etRaw = (settings as { effectiveTier?: string }).effectiveTier
       const nowMs = Date.now()
       const trialMs =
@@ -1083,13 +1117,29 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
     }))
 
     try {
-      const payload: Record<string, unknown> = { ...txn }
-      if (publicKeyRef.current) {
-        payload.payee = encryptFieldAsymmetric(txn.payee, publicKeyRef.current)
-        if (txn.notes) payload.notes = encryptFieldAsymmetric(txn.notes, publicKeyRef.current)
+      const fullE2ee = privacyTierRef.current === PRIVACY_TIER_FULL_E2EE
+      let payload: Record<string, unknown>
+      if (fullE2ee) {
+        if (!publicKeyRef.current || !privacyKeyRef.current) {
+          setState((prev) => ({
+            ...prev,
+            transactions: prev.transactions.filter((t) => t.id !== optimisticId),
+          }))
+          return null
+        }
+        payload = buildEncryptedTransactionPostBody(
+          { ...txn, source: txn.source ?? "manual" },
+          publicKeyRef.current,
+        )
+      } else {
+        payload = { ...txn }
+        if (publicKeyRef.current) {
+          payload.payee = encryptFieldAsymmetric(txn.payee, publicKeyRef.current)
+          if (txn.notes) payload.notes = encryptFieldAsymmetric(txn.notes, publicKeyRef.current)
+        }
+        if (txn.source) payload.source = txn.source
+        if (typeof txn.satsAmount === "number") payload.satsAmount = txn.satsAmount
       }
-      if (txn.source) payload.source = txn.source
-      if (typeof txn.satsAmount === "number") payload.satsAmount = txn.satsAmount
 
       const res = await fetch("/api/transactions", {
         method: "POST",
@@ -1135,18 +1185,33 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
   }, [])
 
   const editTransaction = useCallback(async (id: string, updates: Partial<Omit<Transaction, "id">>) => {
-    setState(prev => ({
-      ...prev,
-      transactions: prev.transactions.map(t => (t.id === id ? { ...t, ...updates } : t)),
-    }))
+    let mergedForE2ee: Transaction | null = null
+    setState((prev) => {
+      const existing = prev.transactions.find((t) => t.id === id)
+      if (existing) mergedForE2ee = { ...existing, ...updates }
+      return {
+        ...prev,
+        transactions: prev.transactions.map((t) => (t.id === id ? { ...t, ...updates } : t)),
+      }
+    })
 
     try {
-      const payload: Record<string, unknown> = { id, ...updates }
-      if (publicKeyRef.current) {
-        if (typeof payload.payee === "string")
-          payload.payee = encryptFieldAsymmetric(payload.payee as string, publicKeyRef.current)
-        if (typeof payload.notes === "string")
-          payload.notes = encryptFieldAsymmetric(payload.notes as string, publicKeyRef.current)
+      const fullE2ee = privacyTierRef.current === PRIVACY_TIER_FULL_E2EE
+      let payload: Record<string, unknown>
+      if (fullE2ee) {
+        if (!mergedForE2ee || !publicKeyRef.current || !privacyKeyRef.current) {
+          return
+        }
+        payload = buildEncryptedTransactionPostBody(mergedForE2ee, publicKeyRef.current)
+        payload.id = id
+      } else {
+        payload = { id, ...updates }
+        if (publicKeyRef.current) {
+          if (typeof payload.payee === "string")
+            payload.payee = encryptFieldAsymmetric(payload.payee as string, publicKeyRef.current)
+          if (typeof payload.notes === "string")
+            payload.notes = encryptFieldAsymmetric(payload.notes as string, publicKeyRef.current)
+        }
       }
 
       const res = await fetch("/api/transactions", {
@@ -1666,8 +1731,26 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
     const payeePlain =
       (typeof updates?.payee === "string" ? updates.payee : pt?.payee)?.trim() || undefined
 
-    const body: Record<string, unknown> = { id, envelopeId, payeePlain, sourcePayeePlain }
-    if (updates) {
+    const fullE2ee = privacyTierRef.current === PRIVACY_TIER_FULL_E2EE
+    const effectiveEnvelopeId = envelopeId ?? pt?.suggestedEnvelopeId ?? null
+  const body: Record<string, unknown> = { id, envelopeId: effectiveEnvelopeId, payeePlain, sourcePayeePlain }
+
+    if (fullE2ee) {
+      if (!pt || !effectiveEnvelopeId || !publicKeyRef.current || !privacyKeyRef.current) {
+        return
+      }
+      const enc = buildEncryptedPendingConfirmBody(
+        { ...pt, suggestedEnvelopeId: effectiveEnvelopeId },
+        effectiveEnvelopeId,
+        publicKeyRef.current,
+        {
+          payee: updates?.payee,
+          amount: updates?.amount,
+          notes: updates?.notes,
+        },
+      )
+      Object.assign(body, enc)
+    } else if (updates) {
       if (updates.amount !== undefined) body.amount = updates.amount
       if (updates.date !== undefined) body.date = updates.date
       if (updates.tags !== undefined) body.tags = updates.tags
@@ -1708,10 +1791,24 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
     const payeePlainById = Object.fromEntries(
       withSuggestion.map((p) => [p.id, p.payee]),
     ) as Record<string, string>
+    const fullE2ee = privacyTierRef.current === PRIVACY_TIER_FULL_E2EE
+    let requestBody: Record<string, unknown> = { payeePlainById }
+    if (fullE2ee) {
+      if (!publicKeyRef.current || !privacyKeyRef.current) return
+      const encryptedConfirmations = withSuggestion.map((p) => ({
+        id: p.id,
+        ...buildEncryptedPendingConfirmBody(
+          { ...p, suggestedEnvelopeId: p.suggestedEnvelopeId! },
+          p.suggestedEnvelopeId!,
+          publicKeyRef.current!,
+        ),
+      }))
+      requestBody = { payeePlainById, encryptedConfirmations }
+    }
     const res = await fetch("/api/pending-transactions/confirm-all", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ payeePlainById }),
+      body: JSON.stringify(requestBody),
     })
     if (res.ok) {
       setPendingTransactions((prev) => prev.filter((p) => !p.suggestedEnvelopeId))

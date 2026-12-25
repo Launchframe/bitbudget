@@ -12,6 +12,7 @@ describe("PrivacyTierConsentScreen", () => {
         onSelectTier={() => {}}
         onSubmit={() => {}}
         submitting={false}
+        fullE2eeFeatureEnabled
       />,
     )
     const document = new JSDOM(html).window.document
@@ -30,6 +31,21 @@ describe("PrivacyTierConsentScreen", () => {
     expect(document.body.textContent).not.toMatch(/OpenAI/i)
   })
 
+  it("hides Full E2EE when Stage 2 is disabled for this account", () => {
+    const html = renderToStaticMarkup(
+      <PrivacyTierConsentScreen
+        selectedTier="standard"
+        onSelectTier={() => {}}
+        onSubmit={() => {}}
+        submitting={false}
+        fullE2eeFeatureEnabled={false}
+      />,
+    )
+    const document = new JSDOM(html).window.document
+    expect(document.body.textContent).toMatch(/Standard Privacy/i)
+    expect(document.body.textContent).not.toMatch(/Full End-to-End Encrypted/i)
+  })
+
   it("exposes an explicit continue control for persistence", () => {
     const onSubmit = vi.fn()
     const html = renderToStaticMarkup(
@@ -38,6 +54,7 @@ describe("PrivacyTierConsentScreen", () => {
         onSelectTier={() => {}}
         onSubmit={onSubmit}
         submitting={false}
+        fullE2eeFeatureEnabled
       />,
     )
     const document = new JSDOM(html).window.document

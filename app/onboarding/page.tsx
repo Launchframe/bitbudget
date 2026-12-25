@@ -446,6 +446,7 @@ export default function OnboardingPage() {
   const [completeFinishError, setCompleteFinishError] = useState<string | null>(null)
   const [setupApiError, setSetupApiError] = useState<string | null>(null)
   const [privacyTierChoice, setPrivacyTierChoice] = useState<PrivacyTier>(PRIVACY_TIER_STANDARD)
+  const [fullE2eeFeatureEnabled, setFullE2eeFeatureEnabled] = useState<boolean | null>(null)
   const [privacyConsentError, setPrivacyConsentError] = useState<string | null>(null)
   const [privacyTierConsentedAtIso, setPrivacyTierConsentedAtIso] = useState<string | null>(null)
   const restoredOnboardingStepRef = useRef<Step | null>(null)
@@ -770,7 +771,13 @@ export default function OnboardingPage() {
             transactionCount?: unknown
             privacyTierConsentedAt?: unknown
             privacyTier?: unknown
+            fullE2eeFeatureEnabled?: unknown
           }
+          setFullE2eeFeatureEnabled(
+            typeof settings.fullE2eeFeatureEnabled === "boolean"
+              ? settings.fullE2eeFeatureEnabled
+              : false,
+          )
           txCount = typeof settings.transactionCount === "number" ? settings.transactionCount : 0
           privacyTierConsentedAt =
             typeof settings.privacyTierConsentedAt === "string" ? settings.privacyTierConsentedAt : null
@@ -2046,6 +2053,7 @@ export default function OnboardingPage() {
                 onSubmit={() => void handlePrivacyConsentContinue()}
                 submitting={loading}
                 errorMessage={privacyConsentError}
+                fullE2eeFeatureEnabled={fullE2eeFeatureEnabled}
               />
               <button
                 type="button"

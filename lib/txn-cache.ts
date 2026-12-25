@@ -612,21 +612,43 @@ export function mergeTransactionBatch(
   return merged.sort(compareTransactionsDesc)
 }
 
-export function maxUpdatedAtIso(rows: CachedTransaction[]): string | null {
+/** Prevent synthetic/future row timestamps from advancing the incremental sync cursor past real time. */
+export function clampSyncCursorIso(iso: string | null, now: Date = new Date()): string | null {
+  if (!iso) return null
+  const cap = now.toISOString()
+  return iso > cap ? cap : iso
+}
+
+export function maxUpdatedAtIso(
+  rows: CachedTransaction[],
+  now: Date = new Date(),
+): string | null {
   if (rows.length === 0) return null
   let max = rows[0]!.updatedAt
   for (let i = 1; i < rows.length; i++) {
     const u = rows[i]!.updatedAt
     if (u > max) max = u
   }
-  return max
+  return clampSyncCursorIso(max, now)
 }
 
 /** Advance delta-sync cursor: max of previous high-water mark and new candidate (ISO strings sort lexicographically). */
-export function mergeLastSyncIso(prev: string | null, candidate: string | null): string | null {
-  if (!candidate) return prev
-  if (!prev) return candidate
-  return prev > candidate ? prev : candidate
+export function mergeLastSyncIso(
+  prev: string | null,
+  candidate: string | null,
+  now: Date = new Date(),
+): string | null {
+  const clamped = clampSyncCursorIso(candidate, now)
+  if (!clamped) return prev
+  if (!prev) return clamped
+  const prevClamped = clampSyncCursorIso(prev, now) ?? prev
+  return prevClamped > clamped ? prevClamped : clamped
+}
+
+/** Whether a row is included after an incremental `?since=` sync cursor. */
+export function rowIncludedInSinceSync(rowUpdatedAt: string, sinceIso: string | null): boolean {
+  if (!sinceIso) return true
+  return rowUpdatedAt >= sinceIso
 }
 
 function cachedUndecryptedToApiRow(c: CachedTransaction): ApiTransactionRow {

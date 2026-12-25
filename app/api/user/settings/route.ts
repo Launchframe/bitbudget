@@ -25,7 +25,8 @@ import {
   resolvePremiumRenewalPromptForUser,
 } from "@/lib/premium-renewal-server"
 import { validateDecimal12_2, validateDecimal4_2Positive } from "@/lib/decimal-validation"
-import { privacyTierChangeBlockedResponse } from "@/lib/privacy-tier-settings"
+import { isFullE2eeFeatureEnabledForUser } from "@/lib/full-e2ee-feature"
+import { privacyTierUpdateBlockedResponse } from "@/lib/privacy-tier-update-guard"
 import { booleanSettingsFieldError, setupGuideSnoozedUntilError } from "@/lib/user-settings-validation"
 
 /** JSON body for PUT: only these keys are read; extra keys are ignored. */
@@ -298,6 +299,7 @@ export async function GET() {
     dailyCadenceAllowed: isDailyPayCadenceAllowed(),
     premiumRenewalPrompt,
     premiumExpiredBanner,
+    fullE2eeFeatureEnabled: isFullE2eeFeatureEnabledForUser(session.user.email),
   })
 }
 
@@ -447,7 +449,16 @@ export async function PUT(req: NextRequest) {
   }
 
   if (body.privacyTier !== undefined) {
-    const tierBlock = await privacyTierChangeBlockedResponse(userId, body.privacyTier)
+    const tierUser = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { privacyTier: true, email: true },
+    })
+    const tierBlock = await privacyTierUpdateBlockedResponse(
+      userId,
+      tierUser?.email ?? session.user.email ?? null,
+      tierUser?.privacyTier,
+      body.privacyTier,
+    )
     if (tierBlock) return tierBlock
   }
 

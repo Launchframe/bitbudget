@@ -41,7 +41,6 @@ export async function GET(req: NextRequest) {
             transactions: {
               where: {
                 createdAt: { gte: startOfToday() },
-                encryptionVersion: 0,
               },
             },
           },

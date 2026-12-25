@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
-import { privacyTierChangeBlockedResponse } from "@/lib/privacy-tier-settings"
+import { privacyTierUpdateBlockedResponse } from "@/lib/privacy-tier-update-guard"
 
 type PrivacyPreferencesBody = {
   privacyTier?: unknown
@@ -46,7 +46,16 @@ export async function PATCH(req: NextRequest) {
   }
 
   if (hasTier) {
-    const tierBlock = await privacyTierChangeBlockedResponse(session.user.id, body.privacyTier)
+    const tierUser = await prisma.user.findUnique({
+      where: { id: session.user.id },
+      select: { privacyTier: true, email: true },
+    })
+    const tierBlock = await privacyTierUpdateBlockedResponse(
+      session.user.id,
+      tierUser?.email ?? session.user.email ?? null,
+      tierUser?.privacyTier,
+      body.privacyTier,
+    )
     if (tierBlock) return tierBlock
   }
 

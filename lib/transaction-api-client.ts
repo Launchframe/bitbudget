@@ -5,9 +5,10 @@ import {
   decryptClientPayload,
   encryptClientPayload,
 } from "@/lib/client-encrypted-payload"
-import type { Transaction } from "@/lib/data"
+import type { PendingTransaction, Transaction } from "@/lib/data"
 import {
   isEncryptedSplitRow,
+  type EncryptedPendingSecretPayload,
   type TransactionSecretPayload,
 } from "@/lib/transaction-record-crypto"
 
@@ -71,6 +72,60 @@ export function buildEncryptedTransactionPostBody(
   }
   return {
     ...(txn.id ? { id: txn.id } : {}),
+    encryptedPayload: encryptClientPayload(secrets, publicKey),
+    encryptionVersion: CLIENT_PAYLOAD_ENCRYPTION_VERSION,
+  }
+}
+
+export function hydratePendingFromApi(
+  row: PendingTransaction & { encryptedPayload?: string | null; encryptionVersion?: number },
+  secretKey: Uint8Array | null,
+): PendingTransaction {
+  if (isEncryptedSplitRow(row) && secretKey) {
+    const secrets = decryptClientPayload<EncryptedPendingSecretPayload>(
+      row.encryptedPayload!,
+      secretKey,
+    )
+    return {
+      id: row.id,
+      source: secrets.source as PendingTransaction["source"],
+      payee: secrets.payee,
+      amount: secrets.amount,
+      date: secrets.date.length > 10 ? secrets.date.slice(0, 10) : secrets.date,
+      notes: secrets.notes ?? null,
+      suggestedEnvelopeId: secrets.suggestedEnvelopeId ?? null,
+      confidence: secrets.confidence,
+      rawInput: secrets.plaidTransactionId
+        ? JSON.stringify({ plaid_transaction_id: secrets.plaidTransactionId })
+        : null,
+      tags: secrets.tags ?? "[]",
+      createdAt: row.createdAt,
+    }
+  }
+  return row
+}
+
+export function buildEncryptedPendingConfirmBody(
+  pending: Pick<
+    PendingTransaction,
+    "payee" | "notes" | "amount" | "date" | "source"
+  > & { suggestedEnvelopeId: string | null },
+  envelopeId: string,
+  publicKey: Uint8Array,
+  opts?: { payee?: string; amount?: number; notes?: string | null },
+): { encryptedPayload: string; encryptionVersion: number } {
+  const secrets: TransactionSecretPayload = {
+    envelopeId,
+    type: "expense",
+    tags: [],
+    source: pending.source,
+    payee: opts?.payee?.trim() || pending.payee,
+    notes: opts?.notes !== undefined ? opts.notes : (pending.notes ?? null),
+    amount: typeof opts?.amount === "number" ? opts.amount : pending.amount,
+    date: pending.date,
+    satsAmount: null,
+  }
+  return {
     encryptedPayload: encryptClientPayload(secrets, publicKey),
     encryptionVersion: CLIENT_PAYLOAD_ENCRYPTION_VERSION,
   }

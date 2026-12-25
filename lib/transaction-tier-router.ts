@@ -196,3 +196,12 @@ export async function listEncryptedPendingForUser(userId: string) {
     orderBy: { createdAt: "desc" },
   })
 }
+
+/** Fail-closed before any plaintext `Transaction` / `PendingTransaction` write. */
+export async function guardUserPlaintextTransactionWrite(userId: string): Promise<void> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { privacyTier: true },
+  })
+  assertPlaintextTransactionWriteAllowed(user?.privacyTier)
+}

@@ -1,7 +1,9 @@
 "use client"
 
+import { useEffect } from "react"
+import { isFullE2eeFeatureEnabledClient } from "@/lib/full-e2ee-feature-client"
 import { PRIVACY_TIER_CONSENT_OPTIONS } from "@/lib/privacy-tier-consent-copy"
-import type { PrivacyTier } from "@/lib/privacy-tier"
+import { PRIVACY_TIER_FULL_E2EE, PRIVACY_TIER_STANDARD, type PrivacyTier } from "@/lib/privacy-tier"
 
 type Props = {
   selectedTier: PrivacyTier
@@ -9,6 +11,8 @@ type Props = {
   onSubmit: () => void
   submitting: boolean
   errorMessage?: string | null
+  /** From GET /api/user/settings — server-computed Stage 2 gate for this account. */
+  fullE2eeFeatureEnabled?: boolean | null
 }
 
 export function PrivacyTierConsentScreen({
@@ -17,7 +21,19 @@ export function PrivacyTierConsentScreen({
   onSubmit,
   submitting,
   errorMessage,
+  fullE2eeFeatureEnabled,
 }: Props) {
+  const showFullE2ee = isFullE2eeFeatureEnabledClient(fullE2eeFeatureEnabled)
+  const options = PRIVACY_TIER_CONSENT_OPTIONS.filter(
+    (option) => showFullE2ee || option.tier !== PRIVACY_TIER_FULL_E2EE,
+  )
+
+  useEffect(() => {
+    if (!showFullE2ee && selectedTier === PRIVACY_TIER_FULL_E2EE) {
+      onSelectTier(PRIVACY_TIER_STANDARD)
+    }
+  }, [showFullE2ee, selectedTier, onSelectTier])
+
   return (
     <form
       onSubmit={(e) => {
@@ -35,7 +51,7 @@ export function PrivacyTierConsentScreen({
       </div>
 
       <div className="space-y-3" role="radiogroup" aria-label="Privacy tier">
-        {PRIVACY_TIER_CONSENT_OPTIONS.map((option) => {
+        {options.map((option) => {
           const selected = selectedTier === option.tier
           return (
             <button

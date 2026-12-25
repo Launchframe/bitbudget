@@ -8,6 +8,10 @@ vi.mock("@/lib/db", () => ({
       findUnique: vi.fn(),
       update: vi.fn(),
     },
+    transaction: { count: vi.fn() },
+    pendingTransaction: { count: vi.fn() },
+    encryptedTransaction: { count: vi.fn() },
+    encryptedPendingTransaction: { count: vi.fn() },
   },
 }))
 
@@ -20,19 +24,18 @@ describe("PUT /api/user/settings privacyTier", () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.mocked(auth).mockResolvedValue({ user: { id: userId } } as never)
+    vi.mocked(auth).mockResolvedValue({ user: { id: userId, email: "user@example.com" } } as never)
+    vi.mocked(prisma.transaction.count).mockResolvedValue(0)
+    vi.mocked(prisma.pendingTransaction.count).mockResolvedValue(0)
+    vi.mocked(prisma.encryptedTransaction.count).mockResolvedValue(0)
+    vi.mocked(prisma.encryptedPendingTransaction.count).mockResolvedValue(0)
   })
 
   it("rejects tier flip when user has plaintext transactions", async () => {
+    vi.mocked(prisma.transaction.count).mockResolvedValue(3)
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       privacyTier: "standard",
-      privacyTierConsentedAt: new Date("2026-01-01"),
-      _count: {
-        transactions: 3,
-        pendingTransactions: 0,
-        encryptedTransactions: 0,
-        encryptedPendingTransactions: 0,
-      },
+      email: "user@example.com",
     } as never)
 
     const res = await PUT(
@@ -47,15 +50,10 @@ describe("PUT /api/user/settings privacyTier", () => {
   })
 
   it("rejects full_e2ee → standard when user has encryptedTransactions only", async () => {
+    vi.mocked(prisma.encryptedTransaction.count).mockResolvedValue(1)
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       privacyTier: "full_e2ee",
-      privacyTierConsentedAt: new Date("2026-01-01"),
-      _count: {
-        transactions: 0,
-        pendingTransactions: 0,
-        encryptedTransactions: 1,
-        encryptedPendingTransactions: 0,
-      },
+      email: "user@example.com",
     } as never)
 
     const res = await PUT(

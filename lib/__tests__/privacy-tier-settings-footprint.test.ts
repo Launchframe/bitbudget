@@ -2,45 +2,48 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@/lib/db", () => ({
-  prisma: { user: { findUnique: vi.fn() } },
+  prisma: {
+    transaction: { count: vi.fn() },
+    pendingTransaction: { count: vi.fn() },
+    encryptedTransaction: { count: vi.fn() },
+    encryptedPendingTransaction: { count: vi.fn() },
+  },
 }))
 
 import { prisma } from "@/lib/db"
 import {
-  privacyTierChangeBlockedResponse,
-  transactionFootprintTotal,
-} from "@/lib/privacy-tier-settings"
+  assertPrivacyTierChangeAllowed,
+  countUserTransactionFootprint,
+  PrivacyTierMigrationRequiredError,
+} from "@/lib/privacy-tier-change"
 
-describe("transactionFootprintTotal", () => {
-  it("sums all four transaction tables", () => {
-    expect(
-      transactionFootprintTotal({
-        transactions: 0,
-        pendingTransactions: 1,
-        encryptedTransactions: 2,
-        encryptedPendingTransactions: 3,
-      }),
-    ).toBe(6)
+describe("countUserTransactionFootprint", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(prisma.transaction.count).mockResolvedValue(1)
+    vi.mocked(prisma.pendingTransaction.count).mockResolvedValue(2)
+    vi.mocked(prisma.encryptedTransaction.count).mockResolvedValue(3)
+    vi.mocked(prisma.encryptedPendingTransaction.count).mockResolvedValue(0)
+  })
+
+  it("sums all four transaction tables", async () => {
+    await expect(countUserTransactionFootprint("user_1")).resolves.toBe(6)
   })
 })
 
-describe("privacyTierChangeBlockedResponse", () => {
+describe("assertPrivacyTierChangeAllowed footprint", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(prisma.transaction.count).mockResolvedValue(0)
+    vi.mocked(prisma.pendingTransaction.count).mockResolvedValue(0)
+    vi.mocked(prisma.encryptedTransaction.count).mockResolvedValue(0)
+    vi.mocked(prisma.encryptedPendingTransaction.count).mockResolvedValue(0)
   })
 
   it("blocks tier flip when only encryptedTransactions exist", async () => {
-    vi.mocked(prisma.user.findUnique).mockResolvedValue({
-      privacyTier: "full_e2ee",
-      _count: {
-        transactions: 0,
-        pendingTransactions: 0,
-        encryptedTransactions: 1,
-        encryptedPendingTransactions: 0,
-      },
-    } as never)
-
-    const res = await privacyTierChangeBlockedResponse("user_1", "standard")
-    expect(res?.status).toBe(409)
+    vi.mocked(prisma.encryptedTransaction.count).mockResolvedValue(1)
+    await expect(
+      assertPrivacyTierChangeAllowed("user_1", "full_e2ee", "standard"),
+    ).rejects.toThrow(PrivacyTierMigrationRequiredError)
   })
 })
