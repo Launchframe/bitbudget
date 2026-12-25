@@ -25,6 +25,7 @@ import {
   resolvePremiumRenewalPromptForUser,
 } from "@/lib/premium-renewal-server"
 import { validateDecimal12_2, validateDecimal4_2Positive } from "@/lib/decimal-validation"
+import { isPrivacyTier } from "@/lib/privacy-tier"
 import { booleanSettingsFieldError, setupGuideSnoozedUntilError } from "@/lib/user-settings-validation"
 
 /** JSON body for PUT: only these keys are read; extra keys are ignored. */
@@ -54,6 +55,7 @@ type UserSettingsPutBody = Partial<{
   setupGuideSnoozedUntil: string | null
   setupGuideDismissed: boolean
   setupGuideShowOnDashboard: boolean
+  privacyTier: string
 }>
 
 const ALLOWED_PAY_CADENCES = new Set([
@@ -98,6 +100,7 @@ const ALLOWED_SETTINGS_PUT_FIELDS = [
   "setupGuideSnoozedUntil",
   "setupGuideDismissed",
   "setupGuideShowOnDashboard",
+  "privacyTier",
 ] as const satisfies readonly (keyof UserSettingsPutBody)[]
 
 const userSettingsSelect = {
@@ -133,6 +136,7 @@ const userSettingsSelect = {
   emailImportAlerts: true,
   subscriptionTier: true,
   role: true,
+  privacyTier: true,
   premiumGratisUntil: true,
   premiumTrialUntil: true,
   premiumMembershipUntil: true,
@@ -432,6 +436,10 @@ export async function PUT(req: NextRequest) {
   const booleanFieldError = booleanSettingsFieldError(body)
   if (booleanFieldError) {
     return NextResponse.json({ error: booleanFieldError }, { status: 400 })
+  }
+
+  if (body.privacyTier !== undefined && !isPrivacyTier(body.privacyTier)) {
+    return NextResponse.json({ error: "Invalid privacyTier" }, { status: 400 })
   }
 
   // Never allow encryptedPrivacyKey / privacyKeySalt via this route — use POST /api/user/encryption

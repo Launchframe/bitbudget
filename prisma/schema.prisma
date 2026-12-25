@@ -66,6 +66,9 @@ model User {
   premiumMembershipUntil DateTime?
   referredByCodeId       String?
 
+  /// standard | full_e2ee — controls server-readable transaction metadata (POC tiered privacy).
+  privacyTier String @default("standard")
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -294,6 +297,10 @@ model Transaction {
   excludeFromMainHistory Boolean @default(false)
   fundingBatchId         String?
   fundingBatch           EnvelopeFundingBatch? @relation(fields: [fundingBatchId], references: [id], onDelete: SetNull)
+
+  /// Client-encrypted payee, notes, amount, date (and optional Plaid rawInput) when encryptionVersion >= 1.
+  encryptedPayload  String?
+  encryptionVersion Int    @default(0)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

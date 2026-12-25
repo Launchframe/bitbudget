@@ -16,7 +16,12 @@ export interface SchemaFieldRef {
 const SENSITIVE_TYPES = new Set(["String", "Json", "Decimal", "BigInt", "Int", "Float"])
 
 /** Models that store sensitive scalars in `encryptedPayload`; legacy columns are migration-only. */
-const CLIENT_PAYLOAD_MODELS = new Set(["RunwayPlan", "BtcLoan", "PendingBtcSale"])
+const CLIENT_PAYLOAD_MODELS = new Set([
+  "RunwayPlan",
+  "BtcLoan",
+  "PendingBtcSale",
+  "Transaction",
+])
 
 function isLegacyPayloadShadowField(model: string, field: string): boolean {
   if (!CLIENT_PAYLOAD_MODELS.has(model)) return false

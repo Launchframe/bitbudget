@@ -38,6 +38,7 @@ describe("routeTransaction", () => {
     const { routeTransaction } = await import("@/lib/confidence-router")
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       publicKey: "pk",
+      privacyTier: "standard",
     } as never)
     vi.mocked(prisma.envelope.findFirst).mockResolvedValue({
       id: "env1",
@@ -66,6 +67,7 @@ describe("routeTransaction", () => {
     const { routeTransaction } = await import("@/lib/confidence-router")
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       publicKey: null,
+      privacyTier: "standard",
     } as never)
     vi.mocked(prisma.pendingTransaction.create).mockResolvedValue({
       id: "p1",
@@ -89,6 +91,7 @@ describe("routeTransaction", () => {
     const { routeTransaction } = await import("@/lib/confidence-router")
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       publicKey: "pk",
+      privacyTier: "standard",
     } as never)
     vi.mocked(prisma.pendingTransaction.create).mockResolvedValue({
       id: "p2",
@@ -113,6 +116,7 @@ describe("routeTransaction", () => {
     const { routeTransaction } = await import("@/lib/confidence-router")
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       publicKey: "pk",
+      privacyTier: "standard",
     } as never)
     vi.mocked(prisma.envelope.findFirst).mockResolvedValue(null as never)
     vi.mocked(prisma.pendingTransaction.create).mockResolvedValue({
@@ -143,6 +147,7 @@ describe("routeTransaction", () => {
     const { routeTransaction } = await import("@/lib/confidence-router")
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       publicKey: "mypk",
+      privacyTier: "standard",
     } as never)
     vi.mocked(prisma.envelope.findFirst).mockResolvedValue({
       id: "env1",
@@ -173,6 +178,7 @@ describe("routeTransaction", () => {
     )
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       publicKey: null,
+      privacyTier: "standard",
     } as never)
 
     await expect(
@@ -192,7 +198,10 @@ describe("routeTransaction", () => {
   it("defaults tags to '[]' when not provided", async () => {
     const { prisma } = await import("@/lib/db")
     const { routeTransaction } = await import("@/lib/confidence-router")
-    vi.mocked(prisma.user.findUnique).mockResolvedValue({ publicKey: "pk" } as never)
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      publicKey: "pk",
+      privacyTier: "standard",
+    } as never)
     vi.mocked(prisma.envelope.findFirst).mockResolvedValue({ id: "env2" } as never)
     vi.mocked(prisma.transaction.create).mockResolvedValue({ id: "t3" } as never)
 
@@ -207,5 +216,55 @@ describe("routeTransaction", () => {
 
     const call = vi.mocked(prisma.transaction.create).mock.calls[0][0]
     expect(call.data.tags).toBe("[]")
+  })
+
+  it("full_e2ee plaid ingest stores only ciphertext payload (no cleartext payee/amount/date/rawInput)", async () => {
+    const { webcrypto } = await import("node:crypto")
+    if (!globalThis.crypto) {
+      globalThis.crypto = webcrypto as unknown as Crypto
+    }
+    const {
+      deriveAsymmetricSeed,
+      encryptFieldAsymmetric,
+      generateKeyPairFromSeed,
+      hexToPublicKey,
+      publicKeyToHex,
+    } = await import("@/lib/crypto")
+    const seed = await deriveAsymmetricSeed("plaid-pass", "plaid-salt")
+    const { publicKey } = generateKeyPairFromSeed(seed)
+    const pkHex = publicKeyToHex(publicKey)
+
+    const { prisma } = await import("@/lib/db")
+    const { encryptFieldForUser } = await import("@/lib/server-encrypt")
+    const { routeTransaction } = await import("@/lib/confidence-router")
+    vi.mocked(encryptFieldForUser).mockImplementation((text, pk) => {
+      if (!text || !pk) return null
+      return encryptFieldAsymmetric(text, hexToPublicKey(pk))
+    })
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      publicKey: pkHex,
+      privacyTier: "full_e2ee",
+    } as never)
+    vi.mocked(prisma.envelope.findFirst).mockResolvedValue({ id: "env1" } as never)
+    vi.mocked(prisma.transaction.create).mockResolvedValue({ id: "t-e2ee" } as never)
+
+    await routeTransaction("u1", {
+      payee: "Whole Foods",
+      amount: 42.5,
+      date: new Date("2026-03-01"),
+      confidence: 0.95,
+      source: "plaid",
+      suggestedEnvelopeId: "env1",
+      rawInput: JSON.stringify({ plaid_transaction_id: "tx_abc", category: { primary: "FOOD" } }),
+    })
+
+    const call = vi.mocked(prisma.transaction.create).mock.calls[0][0]
+    expect(call.data.payee).toBe("")
+    expect(call.data.amount).toBe(0)
+    expect(call.data.notes).toBeNull()
+    expect(typeof call.data.encryptedPayload).toBe("string")
+    expect(call.data.encryptedPayload).not.toContain("Whole Foods")
+    expect(call.data.encryptedPayload).not.toContain("FOOD")
+    expect(call.data.encryptionVersion).toBe(1)
   })
 })

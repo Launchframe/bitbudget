@@ -7,6 +7,8 @@ import { openDB, type IDBPDatabase } from "idb"
 import { decryptFieldAsymmetric, looksLikeAsymmetricCiphertext } from "@/lib/crypto"
 import { ENCRYPTED_DISPLAY } from "@/lib/encrypted-display"
 import { compareTransactionsDesc, type Transaction, type TransactionSource } from "@/lib/data"
+import { hydrateTransactionFromApi } from "@/lib/transaction-api-client"
+import { isFullE2eeTransactionRow } from "@/lib/transaction-record-crypto"
 
 export { ENCRYPTED_DISPLAY } from "@/lib/encrypted-display"
 
@@ -67,6 +69,8 @@ export type ApiTransactionRow = {
   createdAt?: string
   /** Present after API migration; callers may synthesize for older payloads. */
   updatedAt?: string
+  encryptedPayload?: string | null
+  encryptionVersion?: number
 }
 
 interface BitbudgetTxnDB {
@@ -448,7 +452,17 @@ export function apiRowToCachedPlaintext(row: ApiTransactionRow): CachedTransacti
 function decryptSensitiveFields(
   row: ApiTransactionRow,
   secretKey: Uint8Array,
-): Pick<CachedTransaction, "payee" | "notes" | "isDecrypted"> {
+): Pick<CachedTransaction, "payee" | "notes" | "amount" | "date" | "isDecrypted"> {
+  if (isFullE2eeTransactionRow(row)) {
+    const hydrated = hydrateTransactionFromApi(row as Transaction & typeof row, secretKey)
+    return {
+      payee: hydrated.payee,
+      notes: hydrated.notes,
+      amount: hydrated.amount,
+      date: hydrated.date,
+      isDecrypted: true,
+    }
+  }
   let payee = row.payee
   let notes: string | null = row.notes
   try {
@@ -458,6 +472,8 @@ function decryptSensitiveFields(
       return {
         payee: ENCRYPTED_DISPLAY,
         notes: row.notes && looksLikeAsymmetricCiphertext(row.notes) ? ENCRYPTED_DISPLAY : row.notes,
+        amount: row.amount,
+        date: row.date,
         isDecrypted: false,
       }
     }
@@ -468,21 +484,27 @@ function decryptSensitiveFields(
       notes = decryptFieldAsymmetric(row.notes, secretKey)
     } catch {
       if (looksLikeAsymmetricCiphertext(row.notes)) {
-        return { payee, notes: ENCRYPTED_DISPLAY, isDecrypted: false }
+        return {
+          payee,
+          notes: ENCRYPTED_DISPLAY,
+          amount: row.amount,
+          date: row.date,
+          isDecrypted: false,
+        }
       }
       notes = row.notes
     }
   }
-  return { payee, notes, isDecrypted: true }
+  return { payee, notes, amount: row.amount, date: row.date, isDecrypted: true }
 }
 
 export function decryptSingleCachedRow(row: ApiTransactionRow, secretKey: Uint8Array): CachedTransaction {
-  const { payee, notes, isDecrypted } = decryptSensitiveFields(row, secretKey)
+  const { payee, notes, amount, date, isDecrypted } = decryptSensitiveFields(row, secretKey)
   return {
     id: row.id,
-    date: row.date,
+    date,
     payee,
-    amount: row.amount,
+    amount,
     type: row.type,
     envelopeId: row.envelopeId,
     tags: row.tags,

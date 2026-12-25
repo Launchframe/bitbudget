@@ -15,6 +15,8 @@ export const PRIVACY_ENCRYPTED_AT_REST = [
   "Transactions created by server-side import or capture flows: payee and note text is encrypted with your account public key so only your signed-in client can decrypt it.",
   "Financial Runway journal entries: the server stores only ciphertext and never decrypts them.",
   "Financial Runway plans, bitcoin-backed loans, and pending bitcoin sales: sensitive fields are encrypted in your browser before save (encryptedPayload); legacy rows migrate on the next save after unlock.",
+  "Full end-to-end encryption (full_e2ee) mode: transaction payees, notes, amounts, and dates are sealed in encryptedPayload on your device; the server stores only ciphertext, envelope links, and synthetic timestamps.",
+  "Plaid bank feeds deliver merchant names and amounts in cleartext over TLS to our servers; for full_e2ee accounts we encrypt that data immediately in memory with your account public key and never persist payee, amount, date, or category snippets in cleartext on disk.",
   "Shared shopping list payloads (list metadata, aliases, receipts, and related fields) are encrypted for your group key before sync.",
   "Your privacy key on our servers is stored only as a wrapped ciphertext blob (passphrase/PIN-derived wrapping for email users; Nostr extension or local nsec wrapping for Nostr users). We do not store your raw Nostr secret key.",
 ] as const
@@ -22,7 +24,7 @@ export const PRIVACY_ENCRYPTED_AT_REST = [
 export const PRIVACY_NOT_ENCRYPTED_FROM_SERVER_VIEW = [
   "Account identifiers: email address, Nostr public key (npub), OAuth provider account ids when linked, display name, and profile image URL.",
   "Budget structure and settings: monthly income, pay cadence, envelope names, colors, icons, tags, archive flags, display preferences, subscription tier, onboarding progress, reminder settings, and communication preferences.",
-  "Transaction metadata needed to run the app: amount, date, type, envelope assignment, tags, import source, timestamps, recurring cadence, optional Bitcoin opportunity-cost fields when you enable them, and savings goals balance snapshots.",
+  "Transaction metadata needed to run the app (standard privacy tier): amount, date, type, envelope assignment, tags, import source, timestamps, recurring cadence, optional Bitcoin opportunity-cost fields when you enable them, and savings goals balance snapshots. full_e2ee accounts keep amounts and dates client-side only; server rows use placeholder values.",
   "Integration and operations data when you opt in: Plaid item and account metadata (including institution and account names and stored balance snapshots), access tokens, connected email or SMS capture tokens, push subscription endpoints, import deduplication ids, referral records, survey responses, sign-in codes, session records, admin audit logs, cached Bitcoin/USD prices used for charts, and savings goal balance snapshots.",
   "Low-friction capture stores pending transaction review rows in plaintext on our servers (payee, notes, and short snippets from a receipt or email in rawInput) until you confirm or dismiss them, plus parser confidence, suggested envelope ids, and Plaid merchant category codes.",
   "Financial Runway plan details (income, cash and bitcoin overrides, planned lines, scenarios, envelope priorities), Bitcoin-backed loan details, and pending bitcoin sale amounts are stored as client-encrypted payloads; only non-sensitive runway status fields remain visible to the server.",
@@ -72,7 +74,7 @@ export const PRIVACY_COMMUNICATIONS = [
 ] as const
 
 export const PRIVACY_YOUR_CHOICES = [
-  "Optional features are opt-in: Plaid bank linking, email or SMS capture, receipt forwarding, push reminders, referrals, surveys, opportunity-cost mode, shared shopping lists, and wallet watch.",
+  "Optional features are opt-in: Plaid bank linking, email or SMS capture, receipt forwarding, push reminders, referrals, surveys, opportunity-cost mode, shared shopping lists, and wallet watch. You can choose standard or full_e2ee privacy during onboarding or in Settings.",
   "Sign out to clear server session cookies; use device settings or in-app controls to clear local drafts and caches.",
   "Contact us for account data questions or feedback opt-outs using the support channel listed on bitbudget.io.",
 ] as const

@@ -2,6 +2,7 @@ import { NextRequest } from "next/server"
 import webpush from "web-push"
 import { cronAuthFailureResponse } from "@/lib/cron-auth"
 import { prisma } from "@/lib/db"
+import { PRIVACY_TIER_FULL_E2EE } from "@/lib/privacy-tier"
 import { runCron } from "@/lib/run-cron"
 
 function startOfToday(): Date {
@@ -29,6 +30,7 @@ export async function GET(req: NextRequest) {
       where: {
         remindersEnabled: true,
         pushSubscriptions: { some: {} },
+        privacyTier: { not: PRIVACY_TIER_FULL_E2EE },
       },
       select: {
         id: true,
@@ -37,7 +39,10 @@ export async function GET(req: NextRequest) {
         _count: {
           select: {
             transactions: {
-              where: { createdAt: { gte: startOfToday() } },
+              where: {
+                createdAt: { gte: startOfToday() },
+                encryptionVersion: 0,
+              },
             },
           },
         },

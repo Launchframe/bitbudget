@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
-import { transactionDateFromDb } from "@/lib/transaction-dates"
+import { userUsesFullE2eeTransactions } from "@/lib/privacy-tier"
+import { jsonTxnRow } from "@/lib/transaction-json"
 
 export async function GET() {
   const session = await auth()
@@ -11,42 +12,27 @@ export async function GET() {
 
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
-    select: { lastVisitedAt: true },
+    select: { lastVisitedAt: true, privacyTier: true },
   })
 
   if (!user?.lastVisitedAt) {
     return NextResponse.json([])
   }
 
+  const fullE2ee = userUsesFullE2eeTransactions(user.privacyTier)
+  const sinceField = fullE2ee ? "updatedAt" : "createdAt"
+
   const transactions = await prisma.transaction.findMany({
     where: {
       userId: session.user.id,
-      createdAt: { gt: user.lastVisitedAt },
+      [sinceField]: { gt: user.lastVisitedAt },
       source: { not: "manual" },
     },
-    orderBy: { createdAt: "desc" },
+    orderBy: { [sinceField]: "desc" },
     include: { fundingBatch: { select: { periodKey: true, kind: true } } },
   })
 
-  const formatted = transactions.map(t => ({
-    id: t.id,
-    date: transactionDateFromDb(t.date),
-    payee: t.payee,
-    amount: t.amount,
-    type: t.type,
-    envelopeId: t.envelopeId,
-    tags: JSON.parse(t.tags),
-    notes: t.notes ?? null,
-    satsAmount: t.satsAmount ?? null,
-    recurringId: t.recurringId ?? null,
-    source: t.source,
-    excludeFromMainHistory: t.excludeFromMainHistory,
-    fundingBatchId: t.fundingBatchId,
-    fundingBatchPeriodKey: t.fundingBatch?.periodKey ?? null,
-    fundingBatchKind: t.fundingBatch?.kind ?? null,
-    createdAt: t.createdAt.toISOString(),
-    updatedAt: t.updatedAt.toISOString(),
-  }))
+  const formatted = transactions.map((t) => jsonTxnRow(t))
 
   return NextResponse.json(formatted)
 }
