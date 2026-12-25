@@ -9,10 +9,13 @@ import { RunwayLoanDialog } from "@/components/runway-loan-dialog"
 import { RunwayRefillDialog } from "@/components/runway-refill-dialog"
 import { RunwayAddressWatch } from "@/components/runway-address-watch"
 import { refillStatus } from "@/lib/runway-refill"
-import { buildEncryptedPlanPutBody, hydrateRunwayPlanFromApi } from "@/lib/runway-api-client"
+import {
+  buildEncryptedPlanPutBody,
+  buildEncryptedSalePatchBody,
+  hydrateRunwayPlanFromApi,
+} from "@/lib/runway-api-client"
 import {
   borrowingAllowed,
-  buildPlanPutBody,
   checkupMonthName,
   formatLiquidationRoomPct,
   formatSharePct,
@@ -294,9 +297,12 @@ export function RunwayPage() {
       setPlan(optimistic)
       setSaveError(null)
       const pub = getPrivacyPublicKey()
-      const putBody = pub
-        ? buildEncryptedPlanPutBody(current, patch, pub)
-        : buildPlanPutBody(current, patch)
+      if (!pub) {
+        setPlan(current)
+        setSaveError("Unlock your privacy key before saving runway changes.")
+        return false
+      }
+      const putBody = buildEncryptedPlanPutBody(current, patch, pub)
       try {
         const res = await fetch("/api/runway/plan", {
           method: "PUT",
@@ -333,11 +339,17 @@ export function RunwayPage() {
       const adjustment = holdingsAfterSaleLinked(current, sale, envelopeCashUsd)
       const saved = await savePatch(adjustment)
       if (!saved) return "Couldn't update your totals. The deposit is still on the way."
+      const pub = getPrivacyPublicKey()
+      if (!pub) {
+        return "Unlock your privacy key to link this deposit."
+      }
       try {
         const res = await fetch(`/api/runway/pending-sales?id=${encodeURIComponent(sale.id)}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: "linked" }),
+          body: JSON.stringify(
+            buildEncryptedSalePatchBody(sale, { status: "linked" }, pub),
+          ),
         })
         if (!res.ok) {
           await savePatch({
@@ -358,7 +370,7 @@ export function RunwayPage() {
         return "Couldn't link the deposit, so your totals were put back."
       }
     },
-    [envelopeCashUsd, reloadSales, savePatch],
+    [envelopeCashUsd, reloadSales, savePatch, getPrivacyPublicKey],
   )
 
   // Gate first: a user who reaches #/runway with bitcoin features off (e.g. a
@@ -937,6 +949,7 @@ function PendingSaleRow({
   onChanged: () => void
   onLink: (sale: RunwayPendingSale) => Promise<string | null>
 }) {
+  const { getPrivacyPublicKey } = useApp()
   const [recording, setRecording] = useState(false)
   const [proceeds, setProceeds] = useState("")
   const [busy, setBusy] = useState(false)
@@ -944,9 +957,19 @@ function PendingSaleRow({
   const [cancelOpen, setCancelOpen] = useState(false)
 
   const patch = useCallback(
-    async (body: Record<string, unknown>) => {
+    async (patchFields: {
+      status: RunwayPendingSale["status"]
+      proceedsUsd?: number
+    }) => {
       setBusy(true)
       setError(null)
+      const pub = getPrivacyPublicKey()
+      if (!pub) {
+        setError("Unlock your privacy key to update this sale.")
+        setBusy(false)
+        return
+      }
+      const body = buildEncryptedSalePatchBody(sale, patchFields, pub)
       try {
         const res = await fetch(`/api/runway/pending-sales?id=${encodeURIComponent(sale.id)}`, {
           method: "PATCH",
@@ -965,7 +988,7 @@ function PendingSaleRow({
         setBusy(false)
       }
     },
-    [sale.id, onChanged],
+    [sale, onChanged, getPrivacyPublicKey],
   )
 
   const linkDeposit = useCallback(async () => {

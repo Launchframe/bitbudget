@@ -130,23 +130,25 @@ export function RunwayLoanDialog({
       return
     }
     const pub = getPrivacyPublicKey()
-    const payload = pub
-      ? buildEncryptedLoanWriteBody(
-          {
-            label: body.label,
-            principalUsd: body.principalUsd,
-            aprFraction: body.aprFraction,
-            openedOn: body.openedOn,
-            maturityOn: body.maturityOn,
-            collateralSats: body.collateralSats,
-            lenderSellPriceUsd: body.lenderSellPriceUsd,
-            payoffStyle: body.payoffStyle,
-            maturityBillOverrideUsd: body.maturityBillOverrideUsd ?? null,
-            status: body.status,
-          },
-          pub,
-        )
-      : body
+    if (!pub) {
+      setError("Unlock your privacy key before saving this loan.")
+      return
+    }
+    const payload = buildEncryptedLoanWriteBody(
+      {
+        label: body.label,
+        principalUsd: body.principalUsd,
+        aprFraction: body.apr,
+        openedOn: body.openedOn,
+        maturityOn: body.maturityOn,
+        collateralSats: body.collateralSats,
+        lenderSellPriceUsd: body.lenderSellPriceUsd,
+        payoffStyle: body.payoffStyle,
+        maturityBillOverrideUsd: null,
+        status: "open",
+      },
+      pub,
+    )
 
     setSaving(true)
     try {

@@ -14,6 +14,7 @@ export const PRIVACY_ENCRYPTED_AT_REST = [
   "Payee name mappings (import descriptors and your preferred payee labels) and transaction shortcuts (payee and optional shortcut label), encrypted in your browser like transaction payees.",
   "Transactions created by server-side import or capture flows: payee and note text is encrypted with your account public key so only your signed-in client can decrypt it.",
   "Financial Runway journal entries: the server stores only ciphertext and never decrypts them.",
+  "Connected email OAuth access and refresh tokens: encrypted at rest with versioned AES-256-GCM application keys (enc:v1).",
   "Financial Runway plans, bitcoin-backed loans, and pending bitcoin sales: sensitive fields are encrypted in your browser before save (encryptedPayload); legacy rows migrate on the next save after unlock.",
   "Full end-to-end encryption (full_e2ee) mode: transactions and pending bank imports are stored in dedicated EncryptedTransaction / EncryptedPendingTransaction tables with ciphertext only (no plaintext amount, date, payee, or category columns on the server).",
   "Plaid bank feeds deliver merchant names and amounts in cleartext over TLS to our servers; for full_e2ee accounts we encrypt that data immediately in memory with your account public key and never persist payee, amount, date, or category snippets in cleartext on disk.",
@@ -25,11 +26,11 @@ export const PRIVACY_NOT_ENCRYPTED_FROM_SERVER_VIEW = [
   "Account identifiers: email address, Nostr public key (npub), OAuth provider account ids when linked, display name, and profile image URL.",
   "Budget structure and settings: monthly income, pay cadence, envelope names, colors, icons, tags, archive flags, display preferences, subscription tier, onboarding progress, reminder settings, and communication preferences.",
   "Transaction metadata needed to run the app (standard privacy tier): amount, date, type, envelope assignment, tags, import source, timestamps, recurring cadence, optional Bitcoin opportunity-cost fields when you enable them, and savings goals balance snapshots. full_e2ee accounts store only ciphertext in EncryptedTransaction / EncryptedPendingTransaction tables.",
-  "Integration and operations data when you opt in: Plaid item and account metadata (including institution and account names and stored balance snapshots), access tokens, connected email or SMS capture tokens, push subscription endpoints, import deduplication ids, referral records, survey responses, sign-in codes, session records, admin audit logs, cached Bitcoin/USD prices used for charts, and savings goal balance snapshots.",
+  "Integration and operations data when you opt in: Plaid item and account metadata (including institution and account names and stored balance snapshots), Plaid access tokens, connected email OAuth tokens (encrypted at rest with application keys), SMS capture tokens, push subscription endpoints, import deduplication ids, referral records, survey responses, sign-in codes, session records, admin audit logs, cached Bitcoin/USD prices used for charts, and savings goal balance snapshots.",
   "Low-friction capture stores pending transaction review rows in plaintext on our servers (payee, notes, and short snippets from a receipt or email in rawInput) until you confirm or dismiss them, plus parser confidence, suggested envelope ids, and Plaid merchant category codes.",
   "Financial Runway plan details (income, cash and bitcoin overrides, planned lines, scenarios, envelope priorities), Bitcoin-backed loan details, and pending bitcoin sale amounts are stored as client-encrypted payloads; only non-sensitive runway status fields remain visible to the server.",
   "Admin-approved receipt sender display names are stored in plaintext for operations.",
-  "Receipt sender review queue rows may include a sample payee string from an inbound message to help admins approve new senders.",
+  "Receipt sender review queue rows store sender addresses and occurrence counts only (no sample transaction payee or amount).",
 ] as const
 
 export const PRIVACY_BROWSER_STORAGE = [

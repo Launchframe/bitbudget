@@ -31,6 +31,18 @@ const PRISMA_SCALAR_TYPES = new Set([
 /** Models that store sensitive scalars in `encryptedPayload`; legacy columns are migration-only. */
 const CLIENT_PAYLOAD_MODELS = new Set(["RunwayPlan", "BtcLoan", "PendingBtcSale"])
 
+/** Server-side AEAD at rest (not client `encryptedPayload`). */
+export const SERVER_ENCRYPTED_AT_REST_FIELDS = new Set([
+  "ConnectedEmailAccount.accessToken",
+  "ConnectedEmailAccount.refreshToken",
+])
+
+/** Legacy columns kept for migration; new writes must not populate them. */
+const DEPRECATED_NULL_ONLY_SENSITIVE_FIELDS = new Set([
+  "PendingSenderReview.samplePayee",
+  "PendingSenderReview.sampleAmount",
+])
+
 /** Ciphertext-only tables — must not expose plaintext financial String/Json columns. */
 export const ENCRYPTED_SPLIT_TABLE_MODELS = new Set([
   "EncryptedTransaction",
@@ -125,7 +137,9 @@ export function findUnaccountedSensitiveFields(
     if (!isSensitiveSchemaField(ref.field)) continue
     if (isLegacyPayloadShadowField(ref.model, ref.field)) continue
     const key = `${ref.model}.${ref.field}`
+    if (DEPRECATED_NULL_ONLY_SENSITIVE_FIELDS.has(key)) continue
     if (CLIENT_ENCRYPTED_FIELDS.has(key)) continue
+    if (SERVER_ENCRYPTED_AT_REST_FIELDS.has(key)) continue
     if (allowPlain.has(key)) continue
     violations.push(ref)
   }

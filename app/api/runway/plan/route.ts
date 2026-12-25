@@ -6,8 +6,13 @@ import { CLIENT_PAYLOAD_ENCRYPTION_VERSION } from "@/lib/client-encrypted-payloa
 import {
   mergeRunwayPlanRowWithSecrets,
   parseEncryptedPutBody,
+  zeroedRunwayPlanSensitiveCreate,
   zeroedRunwayPlanSensitivePrisma,
 } from "@/lib/runway-record-crypto"
+import {
+  assertRunwayWriteAllowed,
+  loadRunwayEncryptionUser,
+} from "@/lib/runway-server-write-guard"
 import {
   parseRunwayPlanBody,
   planValuesForClientWrite,
@@ -188,7 +193,14 @@ export async function PUT(req: NextRequest) {
     return planResponse({ error: "Invalid JSON body" }, 400)
   }
 
+  const encryptionUser = await loadRunwayEncryptionUser(userId)
+  const writeAllowed = assertRunwayWriteAllowed(encryptionUser, bodyObj)
+  if (!writeAllowed.ok) {
+    return planResponse({ error: writeAllowed.error }, writeAllowed.status)
+  }
+
   let encryptedFields: ReturnType<typeof zeroedRunwayPlanSensitivePrisma> | null = null
+  let encryptedCreateFields: ReturnType<typeof zeroedRunwayPlanSensitiveCreate> | null = null
   let encryptedPayload: string | null = null
   let encryptionVersion = 0
   try {
@@ -197,6 +209,7 @@ export async function PUT(req: NextRequest) {
     encryptedPayload = enc.encryptedPayload
     if (encryptionVersion >= CLIENT_PAYLOAD_ENCRYPTION_VERSION) {
       encryptedFields = zeroedRunwayPlanSensitivePrisma()
+      encryptedCreateFields = zeroedRunwayPlanSensitiveCreate()
     }
   } catch {
     return planResponse(
@@ -213,18 +226,25 @@ export async function PUT(req: NextRequest) {
     return planResponse({ error: parsed.error }, 400)
   }
 
-  const data = {
-    ...toPrismaData(planValuesForClientWrite(parsed.value)),
+  const publicData = toPrismaData(planValuesForClientWrite(parsed.value))
+  const updateData: Prisma.RunwayPlanUpdateInput = {
+    ...publicData,
     ...(encryptedFields ?? {}),
     encryptedPayload,
     encryptionVersion,
   }
+  const createData: Prisma.RunwayPlanUncheckedCreateInput = {
+    ...publicData,
+    ...(encryptedCreateFields ?? {}),
+    encryptedPayload,
+    encryptionVersion,
+    userId,
+  }
 
   const saved = await prisma.runwayPlan.upsert({
     where: { userId },
-    // userId last so a future field on `data` cannot reassign the row.
-    create: { ...data, userId },
-    update: data,
+    create: createData,
+    update: updateData,
   })
 
   return planResponse(serializePlan(saved))

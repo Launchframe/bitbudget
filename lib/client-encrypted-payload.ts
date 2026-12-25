@@ -29,3 +29,12 @@ export function decryptClientPayload<T>(
 export function validateClientEncryptedPayload(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "" && looksLikeAsymmetricCiphertext(value)
 }
+
+export function bodyUsesClientEncryption(raw: unknown): boolean {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false
+  const obj = raw as Record<string, unknown>
+  return (
+    obj.encryptionVersion === CLIENT_PAYLOAD_ENCRYPTION_VERSION &&
+    validateClientEncryptedPayload(obj.encryptedPayload)
+  )
+}

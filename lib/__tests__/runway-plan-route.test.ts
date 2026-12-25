@@ -6,6 +6,7 @@ import { Prisma } from "@prisma/client"
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }))
 vi.mock("@/lib/db", () => ({
   prisma: {
+    user: { findUnique: vi.fn() },
     runwayPlan: {
       findUnique: vi.fn(),
       create: vi.fn(),
@@ -146,6 +147,10 @@ describe("PUT /api/runway/plan", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(auth).mockResolvedValue({ user: { id: userId } } as never)
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      publicKey: null,
+      privacyTier: "standard",
+    } as never)
     vi.mocked(prisma.runwayPlan.upsert).mockResolvedValue(row() as never)
   })
 
@@ -202,6 +207,16 @@ describe("PUT /api/runway/plan", () => {
     expect(body).not.toHaveProperty("userId")
     expect(body.runwayIncomeUsd).toBe(1500.01)
     expect(body.bitcoinOverrideSats).toBe(50_000_000)
+  })
+
+  it("rejects plaintext PUT when the user has a public key", async () => {
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      publicKey: "00".repeat(32),
+      privacyTier: "standard",
+    } as never)
+    const res = await put({ phase: "runway", runwayIncomeUsd: 100 })
+    expect(res.status).toBe(400)
+    expect(prisma.runwayPlan.upsert).not.toHaveBeenCalled()
   })
 
   it("stores defaults for fields the body omits", async () => {

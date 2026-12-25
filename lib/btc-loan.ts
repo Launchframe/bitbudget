@@ -10,6 +10,7 @@
  * All errors are plain-language so they can surface directly in the UI.
  */
 
+import { bodyUsesClientEncryption } from "@/lib/client-encrypted-payload"
 import { coerceDecimal12_2Input, roundToCents } from "@/lib/decimal-validation"
 import type { BtcLoanInput, LoanEvaluation, LoanPayoffStyle } from "@/lib/loan-health"
 
@@ -183,6 +184,30 @@ export function parseLoanCreateBody(raw: unknown): ParseResult<LoanCreateInput> 
     return { ok: false, error: "Expected a JSON object" }
   }
 
+  if (bodyUsesClientEncryption(raw)) {
+    let status: LoanStatus = "open"
+    if (raw.status != null) {
+      const parsedStatus = validateStatus(raw.status)
+      if (!parsedStatus.ok) return parsedStatus
+      status = parsedStatus.value
+    }
+    return {
+      ok: true,
+      value: {
+        label: "",
+        principalUsd: 0,
+        aprFraction: 0,
+        openedOn: "1970-01-01",
+        maturityOn: "1970-01-01",
+        collateralSats: 0,
+        lenderSellPriceUsd: 0,
+        payoffStyle: "accrued",
+        maturityBillOverrideUsd: null,
+        status,
+      },
+    }
+  }
+
   const label = validateLabel(raw.label)
   if (!label.ok) return label
 
@@ -313,11 +338,12 @@ export function parseLoanUpdateBody(raw: unknown): ParseResult<LoanUpdateInput> 
     out.status = r.value
   }
 
-  if (Object.keys(out).length === 0) {
+  if (Object.keys(out).length === 0 && !bodyUsesClientEncryption(raw)) {
     return { ok: false, error: "No updatable fields were provided" }
   }
 
   if (
+    !bodyUsesClientEncryption(raw) &&
     out.openedOn != null &&
     out.maturityOn != null &&
     out.maturityOn < out.openedOn

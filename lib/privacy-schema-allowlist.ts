@@ -75,24 +75,9 @@ export const PLAINTEXT_SENSITIVE_ALLOWLIST: ReadonlyArray<{
     policySnippet: "Plaid item and account metadata",
   },
   {
-    model: "ConnectedEmailAccount",
-    field: "accessToken",
-    policySnippet: "connected email",
-  },
-  {
-    model: "ConnectedEmailAccount",
-    field: "refreshToken",
-    policySnippet: "connected email",
-  },
-  {
     model: "PlaidItem",
     field: "accessToken",
     policySnippet: "Plaid item and account metadata",
-  },
-  {
-    model: "PendingSenderReview",
-    field: "samplePayee",
-    policySnippet: "receipt sender review",
   },
   {
     model: "ApprovedReceiptSender",

@@ -6,15 +6,16 @@ vi.mock("@/lib/server-encrypt", () => ({
 }))
 
 describe("inbound statement institution encryption", () => {
-  it("encrypts institutionName when public key is configured", async () => {
+  it("fail-closed when institution cannot be encrypted", async () => {
     const { encryptFieldForUser } = await import("@/lib/server-encrypt")
     const institution = "Example Bank"
-    const publicKey = "user-pk"
-    const enc =
-      institution != null
-        ? encryptFieldForUser(institution, publicKey) ?? institution
-        : null
+    const enc = institution != null ? encryptFieldForUser(institution, "") : null
+    expect(enc).toBeNull()
+  })
+
+  it("encrypts institutionName when public key is configured", async () => {
+    const { encryptFieldForUser } = await import("@/lib/server-encrypt")
+    const enc = encryptFieldForUser("Example Bank", "user-pk")
     expect(enc).toBe("enc:Example Bank")
-    expect(encryptFieldForUser).toHaveBeenCalledWith("Example Bank", publicKey)
   })
 })
