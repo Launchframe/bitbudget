@@ -740,6 +740,23 @@ fn share_possession_proves_and_rejects_forge() {
 }
 
 #[test]
+fn repair_helper_state_survives_export_and_restore() {
+    let shares = dkg();
+    let public = shares[&Participant::A].public_package().clone();
+    let old_a = shares[&Participant::A].export_secret_share().unwrap();
+    let helper_b = repair::RepairHelper::start(&shares[&Participant::B]).unwrap();
+    let helper_c = repair::RepairHelper::start(&shares[&Participant::C]).unwrap();
+    let delta_for_b = helper_c.delta_for(Participant::B).unwrap();
+    let delta_for_c = helper_b.delta_for(Participant::C).unwrap();
+    let state = helper_b.export_state().unwrap();
+    let restored = repair::RepairHelper::restore_state(state.as_slice()).unwrap();
+    let sigma_b = restored.sigma(Participant::C, &delta_for_b).unwrap();
+    let sigma_c = helper_c.sigma(Participant::B, &delta_for_c).unwrap();
+    let repaired = repair::repair_share_a(&public, &sigma_b, &sigma_c).unwrap();
+    assert_eq!(repaired.export_secret_share().unwrap().as_slice(), old_a.as_slice());
+}
+
+#[test]
 fn repair_rejects_zero_peer_delta() {
     let shares = dkg();
     let helper_b = repair::RepairHelper::start(&shares[&Participant::B]).unwrap();

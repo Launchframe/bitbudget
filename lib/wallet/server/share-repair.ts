@@ -49,10 +49,16 @@ interface RefreshRound {
   }
 }
 
+type WasmRepairHelperInstance = {
+  delta_for(peer: number): Uint8Array
+  export_state(): Uint8Array
+  sigma(peer: number, delta: Uint8Array): Uint8Array
+}
+
 interface RepairCore {
-  WasmRepairHelper: new (id: number, share: Uint8Array, publicPackage: Uint8Array) => {
-    delta_for(peer: number): Uint8Array
-    sigma(peer: number, delta: Uint8Array): Uint8Array
+  WasmRepairHelper: {
+    new (id: number, share: Uint8Array, publicPackage: Uint8Array): WasmRepairHelperInstance
+    restoreState(bytes: Uint8Array): WasmRepairHelperInstance
   }
   WasmRefreshRound1: { new (id: number): RefreshRound; restore_b_state(bytes: Uint8Array): RefreshRound }
 }
@@ -76,6 +82,14 @@ function binding(userId: string, walletId: string, network: string, publicPackag
   return {
     userId, walletId, network, purpose: "dkg-state" as const,
     publicPackageHash: createHash("sha256").update(publicPackage).digest("hex"),
+  }
+}
+
+function repairHelperBinding(userId: string, walletId: string, network: string, publicPackage: Uint8Array, repairGrantId: string) {
+  return {
+    userId, walletId, network, purpose: "repair-helper" as const,
+    publicPackageHash: createHash("sha256").update(publicPackage).digest("hex"),
+    repairGrantId,
   }
 }
 
@@ -112,6 +126,9 @@ export async function beginShareRepair(userId: string, walletId: string, origin:
     const core = await loadWalletMpc() as unknown as RepairCore
     const helper = new core.WasmRepairHelper(2, secret, new Uint8Array(wallet.publicPackage))
     const delta = helper.delta_for(3)
+    const helperState = helper.export_state()
+    const wrappedHelper = wrapCosignerShare(helperState, repairHelperBinding(userId, walletId, wallet.network, wallet.publicPackage, input.shareCGrantId))
+    helperState.fill(0)
     const refresh = new core.WasmRefreshRound1(2)
     const refreshPackage = refresh.package()
     const state = refresh.export_b_state(hexToBytes(input.refreshFromAHex), hexToBytes(input.refreshFromCHex))
@@ -124,6 +141,7 @@ export async function beginShareRepair(userId: string, walletId: string, origin:
       },
       data: {
         repairState: wrapped,
+        repairHelperState: wrappedHelper,
         repairExpiresAt: new Date(Date.now() + REPAIR_TTL_MS),
         pendingShare: null,
         pendingPublicPackage: null,
@@ -143,15 +161,31 @@ export async function sigmaShareRepair(userId: string, walletId: string, origin:
   rejectZeroMaterial(input.deltaFromCHex)
   const wallet = await readyWallet(userId, walletId, origin)
   await requireRepairShareCGrant(input.shareCGrantId, repairShareCBinding(userId, walletId, wallet.network))
-  const secret = await openShare(wallet, input.passphrase)
+  if (!wallet.cosigner.repairHelperState || !wallet.cosigner.repairExpiresAt || wallet.cosigner.repairExpiresAt.getTime() <= Date.now()) {
+    throw new WalletError(409, "repair-required")
+  }
+  const helperBytes = unwrapCosignerShare(
+    new Uint8Array(wallet.cosigner.repairHelperState),
+    repairHelperBinding(userId, walletId, wallet.network, wallet.publicPackage, input.shareCGrantId),
+  )
   try {
     const { loadWalletMpc } = await import("@/lib/wallet/server/mpc")
     const core = await loadWalletMpc() as unknown as RepairCore
-    const helper = new core.WasmRepairHelper(2, secret, new Uint8Array(wallet.publicPackage))
+    const helper = core.WasmRepairHelper.restoreState(new Uint8Array(helperBytes))
     const sigma = helper.sigma(3, hexToBytes(input.deltaFromCHex))
+    const cleared = await prisma.walletCosigner.updateMany({
+      where: {
+        walletId,
+        encryptedShare: wallet.cosigner.encryptedShare,
+        repairHelperState: wallet.cosigner.repairHelperState,
+        repairExpiresAt: { gt: new Date() },
+      },
+      data: { repairHelperState: null },
+    })
+    if (cleared.count !== 1) throw new WalletError(409, "wallet-state-changed")
     return { sigmaBHex: bytesToHex(sigma) }
   } finally {
-    secret.fill(0)
+    helperBytes.fill(0)
   }
 }
 
@@ -201,7 +235,7 @@ export async function finishShareRepair(userId: string, walletId: string, origin
     await prisma.$transaction(async (tx) => {
       const saved = await tx.walletCosigner.updateMany({
         where: { walletId, encryptedShare: wallet.cosigner.encryptedShare, repairState: wallet.cosigner.repairState },
-        data: { pendingShare: wrapped, pendingPublicPackage: Buffer.from(nextPublic), repairState: null },
+        data: { pendingShare: wrapped, pendingPublicPackage: Buffer.from(nextPublic), repairState: null, repairHelperState: null },
       })
       if (saved.count !== 1) throw new WalletError(409, "wallet-state-changed")
       await markRepairShareCVerified(tx, walletId)
@@ -235,6 +269,7 @@ export async function promoteRecoveredCosigner(tx: Prisma.TransactionClient, wal
       pendingShare: null,
       pendingPublicPackage: null,
       repairState: null,
+      repairHelperState: null,
       repairExpiresAt: null,
       repairShareCVerifiedAt: null,
     },

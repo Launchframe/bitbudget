@@ -739,6 +739,8 @@ model WalletCosigner {
   encryptionVersion   Int      @default(1)
   // Encrypted refresh state for B. The live share stays in encryptedShare until recovery commits.
   repairState         Bytes?
+  // Encrypted repair-helper deltas for B (single-use; cleared after sigma or repair expiry).
+  repairHelperState   Bytes?
   // New share B, already wrapped, promoted only when the new passkey is stored.
   pendingShare        Bytes?
   // Public package that matches pendingShare. The group output key does not change.

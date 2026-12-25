@@ -399,6 +399,15 @@ impl WasmRepairHelper {
         self.0.delta_for(participant(peer)?).map_err(js)
     }
 
+    pub fn export_state(&self) -> JsResult<Vec<u8>> {
+        self.0.export_state().map(|state| state.to_vec()).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = restoreState)]
+    pub fn restore_state(bytes: &[u8]) -> JsResult<WasmRepairHelper> {
+        Ok(Self(repair::RepairHelper::restore_state(bytes).map_err(js)?))
+    }
+
     pub fn sigma(self, peer: u16, peer_delta: &[u8]) -> JsResult<Vec<u8>> {
         self.0.sigma(participant(peer)?, peer_delta).map_err(js)
     }
