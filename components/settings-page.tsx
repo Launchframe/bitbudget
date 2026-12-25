@@ -49,6 +49,7 @@ import { SettingsSavingsCard } from "@/components/settings-savings-card"
 import { IncomeImporterCard } from "@/components/income-importer-dialog"
 import { LinkedSignInMethods } from "@/components/linked-sign-in-methods"
 import { SettingsSetupGuideSection } from "@/components/settings-setup-guide-section"
+import { RecoveryDataExporter } from "@/components/recovery-data-exporter"
 import { SAVINGS_GOLD_ACCENT } from "@/lib/constants"
 type SettingsTab = "general" | "communications" | "savings" | "integrations" | "tags" | "payees" | "data"
 
@@ -932,6 +933,8 @@ export function SettingsPage() {
       <div id="settings-linked-sign-in">
         <LinkedSignInMethods />
       </div>
+
+      <RecoveryDataExporter />
 
       {/* Export — same CSV format as Transactions page (all active transactions) */}
       <div className="p-6 bg-[#0D0D0D] rounded-2xl">
