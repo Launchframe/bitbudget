@@ -28,7 +28,11 @@ import {
   OnboardingDismissibleHint,
 } from "@/components/onboarding-dismissible-hint"
 import { PlaidConnectionsSection } from "@/components/plaid-connections-section"
-import { OnboardingPrivacyTierCard } from "@/components/onboarding-privacy-tier-card"
+import { PrivacyTierConsentScreen } from "@/components/privacy-tier-consent-screen"
+import {
+  clampOnboardingStepWithoutConsent,
+  skipOnboardingTargetStep,
+} from "@/lib/onboarding-privacy-consent"
 import { PRIVACY_TIER_STANDARD, type PrivacyTier } from "@/lib/privacy-tier"
 import { Spinner } from "@/components/ui/spinner"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -126,6 +130,7 @@ import {
 type Step =
   | "referral"
   | "security"
+  | "privacy-consent"
   | "income"
   | "envelopes"
   | "allocations"
@@ -141,6 +146,7 @@ type AllocPhase = "budget" | "savings-goal"
 const STEPS: Step[] = [
   "referral",
   "security",
+  "privacy-consent",
   "income",
   "envelopes",
   "allocations",
@@ -440,6 +446,10 @@ export default function OnboardingPage() {
   const [completeFinishError, setCompleteFinishError] = useState<string | null>(null)
   const [setupApiError, setSetupApiError] = useState<string | null>(null)
   const [privacyTierChoice, setPrivacyTierChoice] = useState<PrivacyTier>(PRIVACY_TIER_STANDARD)
+  const [fullE2eeFeatureEnabled, setFullE2eeFeatureEnabled] = useState<boolean | null>(null)
+  const [privacyConsentError, setPrivacyConsentError] = useState<string | null>(null)
+  const [privacyTierConsentedAtIso, setPrivacyTierConsentedAtIso] = useState<string | null>(null)
+  const restoredOnboardingStepRef = useRef<Step | null>(null)
 
   const refreshEnvelopeUsage = useCallback(async () => {
     setEnvelopeUsageLoading(true)
@@ -481,13 +491,13 @@ export default function OnboardingPage() {
       if (raw) {
         const saved = JSON.parse(raw)
         if (saved.step && saved.step !== "referral" && saved.step !== "security") {
-          const restoredStep: Step =
+          const rawStep: Step =
             saved.step === "opportunity-cost"
               ? "complete"
               : saved.step === "referral-bank"
                 ? "referral-bank"
                 : saved.step
-          setStep(restoredStep)
+          restoredOnboardingStepRef.current = rawStep
           setRestoredSession(true)
         }
         if (saved.pendingReferral?.code) {
@@ -755,9 +765,28 @@ export default function OnboardingPage() {
         if (hasPendingNsec) setIsNsecFallback(true)
 
         let txCount = 0
+        let privacyTierConsentedAt: string | null = null
         if (settingsRes.ok) {
-          const settings = (await settingsRes.json()) as { transactionCount?: unknown }
+          const settings = (await settingsRes.json()) as {
+            transactionCount?: unknown
+            privacyTierConsentedAt?: unknown
+            privacyTier?: unknown
+            fullE2eeFeatureEnabled?: unknown
+          }
+          setFullE2eeFeatureEnabled(
+            typeof settings.fullE2eeFeatureEnabled === "boolean"
+              ? settings.fullE2eeFeatureEnabled
+              : false,
+          )
           txCount = typeof settings.transactionCount === "number" ? settings.transactionCount : 0
+          privacyTierConsentedAt =
+            typeof settings.privacyTierConsentedAt === "string" ? settings.privacyTierConsentedAt : null
+          setPrivacyTierConsentedAtIso(privacyTierConsentedAt)
+          if (typeof settings.privacyTier === "string") {
+            setPrivacyTierChoice(
+              settings.privacyTier === "full_e2ee" ? "full_e2ee" : PRIVACY_TIER_STANDARD,
+            )
+          }
         }
         setCanSkipOnboarding(txCount >= 1)
 
@@ -820,7 +849,10 @@ export default function OnboardingPage() {
         } else {
           setHasExistingEncryption(hasEnc)
           if (hasEnc) {
-            setStep(prev => (prev === "security" ? "income" : prev))
+            setStep((prev) => {
+              if (prev !== "security") return prev
+              return privacyTierConsentedAt ? "income" : "privacy-consent"
+            })
           }
         }
 
@@ -831,6 +863,18 @@ export default function OnboardingPage() {
           }
           // Extension Nostr users see an informational security step (not auto-skipped) so step
           // numbers stay consistent; nsec-fallback users use the passphrase UI on this step.
+        }
+
+        if (restoredOnboardingStepRef.current) {
+          setStep(
+            clampOnboardingStepWithoutConsent(
+              restoredOnboardingStepRef.current,
+              privacyTierConsentedAt,
+            ) as Step,
+          )
+          restoredOnboardingStepRef.current = null
+        } else if (!privacyTierConsentedAt) {
+          setStep((prev) => clampOnboardingStepWithoutConsent(prev, null) as Step)
         }
       } catch {
         /* continue */
@@ -902,7 +946,7 @@ export default function OnboardingPage() {
 
   function skipOnboardingToComplete() {
     setImportDialogOpen(false)
-    setStep("complete")
+    setStep(skipOnboardingTargetStep(privacyTierConsentedAtIso))
   }
 
   async function handleSecuritySetup() {
@@ -968,7 +1012,7 @@ export default function OnboardingPage() {
       clearPendingNsec()
       await syncUserPublicKey(privacyKey)
 
-      setStep("income")
+      setStep("privacy-consent")
     } catch {
       setPinError("Failed to set up encryption. Please try again.")
     } finally {
@@ -1358,6 +1402,35 @@ export default function OnboardingPage() {
   }
 
 
+  async function handlePrivacyConsentContinue() {
+    setPrivacyConsentError(null)
+    setLoading(true)
+    try {
+      const res = await fetch("/api/user/privacy-preferences", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ privacyTier: privacyTierChoice }),
+      })
+      if (res.status === 401 || res.status === 403) {
+        await signOut({ callbackUrl: "/auth" })
+        return
+      }
+      if (!res.ok) {
+        setPrivacyConsentError("We couldn't save your privacy choice. Please try again.")
+        return
+      }
+      setPrivacyTierConsentedAtIso(new Date().toISOString())
+      setStep("income")
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!bootstrapped || privacyTierConsentedAtIso) return
+    setStep((prev) => clampOnboardingStepWithoutConsent(prev, null) as Step)
+  }, [bootstrapped, privacyTierConsentedAtIso])
+
   async function handleComplete() {
     setCompleteFinishError(null)
     setSetupApiError(null)
@@ -1369,7 +1442,6 @@ export default function OnboardingPage() {
         body: JSON.stringify({
           onboardingComplete: true,
           opportunityCostEnabled,
-          privacyTier: privacyTierChoice,
         }),
       })
       if (res.status === 401 || res.status === 403) {
@@ -1957,7 +2029,7 @@ export default function OnboardingPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setStep("income")}
+                    onClick={() => setStep("privacy-consent")}
                     className="flex-1 py-3 bg-btc-orange text-[#0D0D0D] rounded-xl font-semibold text-sm hover:bg-btc-orange/90 transition-colors flex items-center justify-center gap-2"
                   >
                     Continue
@@ -1971,6 +2043,27 @@ export default function OnboardingPage() {
                 />
               </div>
             )
+          )}
+
+          {step === "privacy-consent" && (
+            <div className="flex flex-col items-center gap-4 py-2">
+              <PrivacyTierConsentScreen
+                selectedTier={privacyTierChoice}
+                onSelectTier={setPrivacyTierChoice}
+                onSubmit={() => void handlePrivacyConsentContinue()}
+                submitting={loading}
+                errorMessage={privacyConsentError}
+                fullE2eeFeatureEnabled={fullE2eeFeatureEnabled}
+              />
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => setStep("security")}
+                className="text-sm text-muted-foreground hover:text-foreground"
+              >
+                Back to security
+              </button>
+            </div>
           )}
 
           {/* Security Step: Web 2.0 users and nsec fallback users (Nostr without extension) */}
@@ -3414,13 +3507,6 @@ export default function OnboardingPage() {
               <p className="text-sm text-muted-foreground text-center">
                 Your envelopes are ready and your data is secured.
               </p>
-              <div className="w-full max-w-md">
-                <OnboardingPrivacyTierCard
-                  value={privacyTierChoice}
-                  onChange={setPrivacyTierChoice}
-                  disabled={loading}
-                />
-              </div>
               {setupApiError ? (
                 <div
                   role="alert"

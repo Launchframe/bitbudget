@@ -1,0 +1,49 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("@/lib/auth", () => ({ auth: vi.fn() }))
+vi.mock("@/lib/subscription", () => ({
+  requirePremiumOrTrial: vi.fn().mockResolvedValue(true),
+  premiumForbiddenResponse: vi.fn(() => new Response(null, { status: 403 })),
+}))
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    user: { findUnique: vi.fn() },
+    envelope: { findMany: vi.fn().mockResolvedValue([]) },
+  },
+}))
+
+import { auth } from "@/lib/auth"
+import { prisma } from "@/lib/db"
+import { POST as receiptPost } from "@/app/api/receipts/scan/route"
+import { THIRD_PARTY_AI_RECEIPT_BLOCKED_MESSAGE } from "@/lib/third-party-ai-policy"
+
+describe("third-party AI receipt opt-in gate", () => {
+  const userId = "user_ai_gate"
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(auth).mockResolvedValue({ user: { id: userId } } as never)
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      thirdPartyAiReceiptParsingEnabled: false,
+    } as never)
+    delete process.env.E2E_TEST
+  })
+
+  it("returns 403 on receipt scan multipart when thirdPartyAiReceiptParsingEnabled is false", async () => {
+    const form = new FormData()
+    const jpeg = new Uint8Array(16)
+    jpeg[0] = 0xff
+    jpeg[1] = 0xd8
+    form.append("file", new File([jpeg], "x.jpg", { type: "image/jpeg" }))
+    const res = await receiptPost(
+      new Request("http://localhost/api/receipts/scan", {
+        method: "POST",
+        body: form,
+      }) as never,
+    )
+    expect(res.status).toBe(403)
+    const body = await res.json()
+    expect(body.error).toBe(THIRD_PARTY_AI_RECEIPT_BLOCKED_MESSAGE)
+  })
+})

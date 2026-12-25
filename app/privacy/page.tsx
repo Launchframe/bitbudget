@@ -24,6 +24,11 @@ const browserStorageItems = [
   "localStorage holds UX preferences and optional encrypted Nostr fallback material — not your raw privacy key.",
 ]
 
+const captureParsingItems = [
+  "Bank push-notification forwarding and voice dictation are parsed on BitBudget servers with local, deterministic parsers — not sent to OpenAI.",
+  "Optional third-party AI receipt parsing is off by default. When you enable it in Settings, receipt photos and emailed receipt text may be sent to OpenAI for extraction when the server is configured with OPENAI_API_KEY.",
+]
+
 const serviceDataItems = [
   "Account identity data such as email address, Nostr public key, OAuth provider identifiers, profile name, and profile image.",
   "Budget structure and settings such as monthly income, pay cadence, envelope names, envelope colors, icons, tags, archive state, display preferences, subscription tier, onboarding state, and reminder settings.",
@@ -103,6 +108,10 @@ export default function PrivacyPolicyPage() {
               encryption happen through the extension. If you use the nsec fallback, the key is encrypted locally
               before it is saved in browser storage.
             </p>
+          </PolicySection>
+
+          <PolicySection title="Capture parsing and optional AI">
+            <PolicyList items={captureParsingItems} />
           </PolicySection>
 
           <PolicySection title="What is not end-to-end encrypted">

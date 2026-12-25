@@ -25,16 +25,8 @@ import {
   resolvePremiumRenewalPromptForUser,
 } from "@/lib/premium-renewal-server"
 import { validateDecimal12_2, validateDecimal4_2Positive } from "@/lib/decimal-validation"
-import { isPrivacyTier } from "@/lib/privacy-tier"
-import {
-  assertFullE2eeTierAllowedForUser,
-  FullE2eeFeatureDisabledError,
-  isFullE2eeFeatureEnabledForUser,
-} from "@/lib/full-e2ee-feature"
-import {
-  assertPrivacyTierChangeAllowed,
-  PrivacyTierMigrationRequiredError,
-} from "@/lib/privacy-tier-change"
+import { isFullE2eeFeatureEnabledForUser } from "@/lib/full-e2ee-feature"
+import { privacyTierUpdateBlockedResponse } from "@/lib/privacy-tier-update-guard"
 import { booleanSettingsFieldError, setupGuideSnoozedUntilError } from "@/lib/user-settings-validation"
 
 /** JSON body for PUT: only these keys are read; extra keys are ignored. */
@@ -65,6 +57,7 @@ type UserSettingsPutBody = Partial<{
   setupGuideDismissed: boolean
   setupGuideShowOnDashboard: boolean
   privacyTier: string
+  thirdPartyAiReceiptParsingEnabled: boolean
 }>
 
 const ALLOWED_PAY_CADENCES = new Set([
@@ -110,6 +103,7 @@ const ALLOWED_SETTINGS_PUT_FIELDS = [
   "setupGuideDismissed",
   "setupGuideShowOnDashboard",
   "privacyTier",
+  "thirdPartyAiReceiptParsingEnabled",
 ] as const satisfies readonly (keyof UserSettingsPutBody)[]
 
 const userSettingsSelect = {
@@ -146,6 +140,8 @@ const userSettingsSelect = {
   subscriptionTier: true,
   role: true,
   privacyTier: true,
+  privacyTierConsentedAt: true,
+  thirdPartyAiReceiptParsingEnabled: true,
   premiumGratisUntil: true,
   premiumTrialUntil: true,
   premiumMembershipUntil: true,
@@ -179,6 +175,10 @@ function serializeUserSettings(user: {
         : (rest.onboardingCompletedAt as string | null | undefined) ?? null,
     setupGuideSnoozedUntil:
       snoozed instanceof Date ? snoozed.toISOString() : snoozed ?? null,
+    privacyTierConsentedAt:
+      rest.privacyTierConsentedAt instanceof Date
+        ? rest.privacyTierConsentedAt.toISOString()
+        : (rest.privacyTierConsentedAt as string | null | undefined) ?? null,
     lastPaydayAt: rest.lastPaydayAt instanceof Date ? rest.lastPaydayAt.toISOString() : rest.lastPaydayAt ?? null,
     estimatedAnnualIncome: serializeDecimal(rest.estimatedAnnualIncome as Prisma.Decimal | null),
     sweepDefaultCapMultiplier: serializeDecimal(rest.sweepDefaultCapMultiplier as Prisma.Decimal | null),
@@ -448,30 +448,18 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ error: booleanFieldError }, { status: 400 })
   }
 
-  if (body.privacyTier !== undefined && !isPrivacyTier(body.privacyTier)) {
-    return NextResponse.json({ error: "Invalid privacyTier" }, { status: 400 })
-  }
-
   if (body.privacyTier !== undefined) {
     const tierUser = await prisma.user.findUnique({
       where: { id: userId },
       select: { privacyTier: true, email: true },
     })
-    try {
-      assertFullE2eeTierAllowedForUser(
-        tierUser?.email ?? session.user.email ?? null,
-        body.privacyTier,
-      )
-      await assertPrivacyTierChangeAllowed(userId, tierUser?.privacyTier, body.privacyTier)
-    } catch (e) {
-      if (e instanceof PrivacyTierMigrationRequiredError) {
-        return NextResponse.json({ error: e.message, code: e.code }, { status: 409 })
-      }
-      if (e instanceof FullE2eeFeatureDisabledError) {
-        return NextResponse.json({ error: e.message, code: e.code }, { status: 403 })
-      }
-      throw e
-    }
+    const tierBlock = await privacyTierUpdateBlockedResponse(
+      userId,
+      tierUser?.email ?? session.user.email ?? null,
+      tierUser?.privacyTier,
+      body.privacyTier,
+    )
+    if (tierBlock) return tierBlock
   }
 
   // Never allow encryptedPrivacyKey / privacyKeySalt via this route — use POST /api/user/encryption

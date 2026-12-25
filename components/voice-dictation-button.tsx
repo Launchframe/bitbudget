@@ -66,7 +66,14 @@ export function VoiceDictationButton({
           }),
         })
         if (!res.ok) {
-          setError("Could not parse that. Try again.")
+          let message = "Could not parse that. Try again."
+          try {
+            const errBody = (await res.json()) as { error?: string; message?: string }
+            message = errBody.message?.trim() || errBody.error?.trim() || message
+          } catch {
+            /* ignore */
+          }
+          setError(message)
           setVoiceState("idle")
           return
         }

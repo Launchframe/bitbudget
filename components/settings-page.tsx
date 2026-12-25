@@ -111,7 +111,48 @@ export function SettingsPage() {
     ? state.transactions.length
     : Math.max(state.transactions.length, memoTransactionCount ?? 0)
   const [editingIncome, setEditingIncome] = useState(false)
+  const [thirdPartyAiReceiptParsingEnabled, setThirdPartyAiReceiptParsingEnabled] = useState(false)
+  const [thirdPartyAiSaving, setThirdPartyAiSaving] = useState(false)
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => settingsTabFromLocationHash() ?? "general")
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const res = await fetch("/api/user/settings")
+        if (!res.ok) return
+        const body = (await res.json()) as { thirdPartyAiReceiptParsingEnabled?: boolean }
+        if (!cancelled) {
+          setThirdPartyAiReceiptParsingEnabled(body.thirdPartyAiReceiptParsingEnabled === true)
+        }
+      } catch {
+        /* ignore */
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const saveThirdPartyAiReceiptParsing = useCallback(async (enabled: boolean) => {
+    setThirdPartyAiSaving(true)
+    const prev = thirdPartyAiReceiptParsingEnabled
+    setThirdPartyAiReceiptParsingEnabled(enabled)
+    try {
+      const res = await fetch("/api/user/privacy-preferences", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ thirdPartyAiReceiptParsingEnabled: enabled }),
+      })
+      if (!res.ok) {
+        setThirdPartyAiReceiptParsingEnabled(prev)
+      }
+    } catch {
+      setThirdPartyAiReceiptParsingEnabled(prev)
+    } finally {
+      setThirdPartyAiSaving(false)
+    }
+  }, [thirdPartyAiReceiptParsingEnabled])
 
   const selectSettingsTab = useCallback((tab: SettingsTab, mode: "push" | "replace" = "push") => {
     setSettingsTab(tab)
@@ -908,6 +949,25 @@ export function SettingsPage() {
             <div className="w-2 h-2 rounded-full bg-[#22C55E]" />
             <span className="text-xs text-[#22C55E]">Encryption active</span>
           </div>
+        </div>
+      </div>
+
+      <div className="p-6 bg-[#0D0D0D] rounded-2xl">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h3 className="text-lg font-semibold text-foreground">Optional third-party AI receipt parsing</h3>
+            <p className="text-sm text-muted-foreground mt-2">
+              Off by default. When enabled, receipt photos and emailed receipt text may be sent to OpenAI
+              for extraction. Voice entry and bank alerts are always parsed locally on our servers — not
+              sent to OpenAI. Separate from your privacy tier and bank linking.
+            </p>
+          </div>
+          <Switch
+            checked={thirdPartyAiReceiptParsingEnabled}
+            disabled={thirdPartyAiSaving}
+            onCheckedChange={(checked) => void saveThirdPartyAiReceiptParsing(checked)}
+            aria-label="Enable optional third-party AI receipt parsing"
+          />
         </div>
       </div>
 

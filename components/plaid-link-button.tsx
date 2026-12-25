@@ -4,6 +4,16 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useApp } from "@/lib/app-context"
 import { ONBOARDING_SESSION_STORAGE_KEY } from "@/lib/onboarding-session"
 import { PlaidConnectRetryDialog } from "@/components/plaid-connect-retry-dialog"
+import { PlaidInTransitDisclosure } from "@/components/plaid-in-transit-disclosure"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Button } from "@/components/ui/button"
 import { plaidConnectFailureMessage, plaidLinkExitErrorMessage } from "@/lib/plaid-link-feedback"
 import { Building2, Loader2 } from "lucide-react"
 
@@ -45,7 +55,29 @@ export function PlaidLinkButton({ onConnected, align = "end" }: PlaidLinkButtonP
   const [connectError, setConnectError] = useState<string | null>(null)
   const [retryOpen, setRetryOpen] = useState(false)
   const [retryMessage, setRetryMessage] = useState("")
+  const [privacyTier, setPrivacyTier] = useState<string>("standard")
+  const [inTransitDialogOpen, setInTransitDialogOpen] = useState(false)
+  const [inTransitAcknowledged, setInTransitAcknowledged] = useState(false)
   const outcomeHandledRef = useRef(false)
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const res = await fetch("/api/user/settings")
+        if (!res.ok) return
+        const body = (await res.json()) as { privacyTier?: string }
+        if (!cancelled && typeof body.privacyTier === "string") {
+          setPrivacyTier(body.privacyTier)
+        }
+      } catch {
+        /* ignore */
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     if (typeof window === "undefined") return
@@ -254,12 +286,21 @@ export function PlaidLinkButton({ onConnected, align = "end" }: PlaidLinkButtonP
         ? "items-stretch sm:items-start"
         : "items-stretch sm:items-end"
 
+  const requestConnect = useCallback(() => {
+    if (!inTransitAcknowledged) {
+      setInTransitDialogOpen(true)
+      return
+    }
+    void handleConnect()
+  }, [handleConnect, inTransitAcknowledged])
+
   return (
     <>
       <div className={`flex flex-col gap-2 ${alignClass}`}>
+        <PlaidInTransitDisclosure privacyTier={privacyTier} variant="compact" />
         <button
           type="button"
-          onClick={() => void handleConnect()}
+          onClick={requestConnect}
           disabled={loading}
           className="flex items-center gap-3 px-4 py-3 bg-[#1A1A1A] border border-[#333] rounded-xl text-sm text-foreground hover:border-btc-orange/50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
@@ -287,6 +328,40 @@ export function PlaidLinkButton({ onConnected, align = "end" }: PlaidLinkButtonP
         onRetry={handleRetry}
         retrying={loading}
       />
+
+      <Dialog open={inTransitDialogOpen} onOpenChange={setInTransitDialogOpen}>
+        <DialogContent className="max-w-[min(96vw,28rem)] border-[#1F1F1F] bg-[#0D0D0D] text-foreground">
+          <DialogHeader>
+            <DialogTitle>Before you connect your bank</DialogTitle>
+            <DialogDescription asChild>
+              <div className="pt-2">
+                <PlaidInTransitDisclosure privacyTier={privacyTier} variant="banner" />
+              </div>
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex-col gap-2 sm:flex-col">
+            <Button
+              type="button"
+              className="w-full bg-[#F7931A] text-[#0D0D0D] hover:bg-[#F7931A]/90"
+              onClick={() => {
+                setInTransitAcknowledged(true)
+                setInTransitDialogOpen(false)
+                void handleConnect()
+              }}
+            >
+              I understand — open Plaid Link
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full border-[#333]"
+              onClick={() => setInTransitDialogOpen(false)}
+            >
+              Not now
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   )
 }
