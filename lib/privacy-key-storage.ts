@@ -1,31 +1,26 @@
 /**
- * Client-side cache for the raw privacy key hex after unlock (passphrase, NIP-04, etc.).
- * Uses localStorage with a TTL so users are not prompted every new browser session,
- * but must re-enter passphrase periodically (default 7 days).
- * Falls back to sessionStorage if localStorage is unavailable (quota / private mode).
+ * Client-side privacy key material after unlock.
  *
- * **Security:** any script on the origin can read `localStorage`. Storing the raw key
- * increases impact of XSS compared to session-only storage; mitigate with a strict CSP,
- * no unsafe-inline scripts, and careful dependency audit. Alternatives (device-bound CryptoKey
- * wrapping the cached material) add complexity and are not used here.
+ * The raw key hex is kept in memory for the current tab session and mirrored in
+ * sessionStorage (cleared when the browser session ends). We do not persist the
+ * raw key in localStorage.
  */
 
-/** How long the cached key remains valid after each successful unlock. */
 export const PRIVACY_KEY_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
 const K_KEY = "bitbudget-privacy-key"
 const K_USER = "bitbudget-privacy-user"
 const K_EXPIRES = "bitbudget-privacy-unlock-expires"
+const memoryByUser = new Map<string, string>()
 
 function storageSet(
   storage: Storage,
   userId: string,
   hexKey: string,
-  expiresAtMs: number,
 ): void {
   storage.setItem(K_KEY, hexKey)
   storage.setItem(K_USER, userId)
-  storage.setItem(K_EXPIRES, String(expiresAtMs))
+  storage.removeItem(K_EXPIRES)
 }
 
 function storageClear(storage: Storage): void {
@@ -34,86 +29,58 @@ function storageClear(storage: Storage): void {
   storage.removeItem(K_EXPIRES)
 }
 
-/**
- * True when either storage has key+user rows (may still be expired or for another user).
- * Used to skip `getSession()` when no cache exists and the import resolver can go
- * straight to `GET /api/user/encryption`.
- */
-export function hasPotentialPrivacyKeyCache(): boolean {
-  if (typeof window === "undefined") return false
-  const hasPair = (storage: Storage): boolean => {
-    try {
-      const hex = storage.getItem(K_KEY)
-      const user = storage.getItem(K_USER)
-      return Boolean(hex && user)
-    } catch {
-      return false
-    }
+function clearLegacyLocalStorage(): void {
+  if (typeof window === "undefined") return
+  try {
+    storageClear(localStorage)
+  } catch {
+    /* ignore */
   }
-  return hasPair(localStorage) || hasPair(sessionStorage)
 }
 
 /**
- * Returns the cached key hex if it exists for this user and is not expired.
- * Migrates legacy sessionStorage-only entries to localStorage with a fresh TTL.
+ * True when session storage has key+user rows (may still be for another user).
+ */
+export function hasPotentialPrivacyKeyCache(): boolean {
+  if (typeof window === "undefined") return false
+  if (memoryByUser.size > 0) return true
+  try {
+    const hex = sessionStorage.getItem(K_KEY)
+    const user = sessionStorage.getItem(K_USER)
+    return Boolean(hex && user)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Returns the cached key hex if it exists for this user (memory or sessionStorage).
+ * Clears any legacy localStorage privacy key rows on read.
  */
 export function getValidCachedPrivacyKeyHex(expectedUserId: string): string | null {
   if (typeof window === "undefined") return null
 
-  const readLocal = (): { hex: string; user: string; exp: string | null } | null => {
-    try {
-      const hex = localStorage.getItem(K_KEY)
-      const user = localStorage.getItem(K_USER)
-      const exp = localStorage.getItem(K_EXPIRES)
-      if (hex && user) return { hex, user, exp }
-    } catch {
-      /* ignore */
-    }
-    return null
-  }
-
-  const readSession = (): { hex: string; user: string } | null => {
-    try {
-      const hex = sessionStorage.getItem(K_KEY)
-      const user = sessionStorage.getItem(K_USER)
-      if (hex && user) return { hex, user }
-    } catch {
-      /* ignore */
-    }
-    return null
-  }
+  const fromMem = memoryByUser.get(expectedUserId)
+  if (fromMem) return fromMem
 
   try {
-    const local = readLocal()
-    if (local && local.user === expectedUserId) {
-      const expMs = local.exp != null ? parseInt(local.exp, 10) : NaN
-      if (!local.exp || !Number.isFinite(expMs)) {
-        setCachedPrivacyKeyHex(expectedUserId, local.hex)
-        return local.hex
-      }
-      if (Date.now() < expMs) {
-        return local.hex
-      }
-      clearPrivacyKeyCache()
-    } else if (local && local.user !== expectedUserId) {
-      clearPrivacyKeyCache()
+    const legacyHex = localStorage.getItem(K_KEY)
+    const legacyUser = localStorage.getItem(K_USER)
+    if (legacyHex || legacyUser) {
+      storageClear(localStorage)
     }
+    void legacyHex
+    void legacyUser
 
-    const sess = readSession()
-    if (sess && sess.user === expectedUserId) {
-      setCachedPrivacyKeyHex(expectedUserId, sess.hex)
-      try {
-        storageClear(sessionStorage)
-      } catch {
-        /* ignore */
-      }
-      return sess.hex
-    } else if (sess && sess.user !== expectedUserId) {
-      try {
-        storageClear(sessionStorage)
-      } catch {
-        /* ignore */
-      }
+    const hex = sessionStorage.getItem(K_KEY)
+    const user = sessionStorage.getItem(K_USER)
+    if (hex && user === expectedUserId) {
+      memoryByUser.set(expectedUserId, hex)
+      return hex
+    }
+    if (hex && user && user !== expectedUserId) {
+      storageClear(sessionStorage)
+      memoryByUser.clear()
     }
   } catch {
     return null
@@ -122,34 +89,23 @@ export function getValidCachedPrivacyKeyHex(expectedUserId: string): string | nu
   return null
 }
 
-/** Persist key with a new TTL window (call after each successful unlock). */
+/** Persist key for this browser session only (memory + sessionStorage). */
 export function setCachedPrivacyKeyHex(userId: string, hexKey: string): void {
   if (typeof window === "undefined") return
-  const expiresAtMs = Date.now() + PRIVACY_KEY_CACHE_TTL_MS
+  clearLegacyLocalStorage()
+  memoryByUser.set(userId, hexKey)
   try {
-    storageSet(localStorage, userId, hexKey, expiresAtMs)
-    try {
-      storageClear(sessionStorage)
-    } catch {
-      /* ignore */
-    }
+    storageSet(sessionStorage, userId, hexKey)
   } catch {
-    try {
-      storageSet(sessionStorage, userId, hexKey, expiresAtMs)
-    } catch {
-      /* private mode / blocked */
-    }
+    /* private mode / blocked */
   }
 }
 
-/** Clear cached key from both storages (logout, user switch, expiry cleanup). */
+/** Clear cached key from memory and session storage (logout, user switch). */
 export function clearPrivacyKeyCache(): void {
+  memoryByUser.clear()
   if (typeof window === "undefined") return
-  try {
-    storageClear(localStorage)
-  } catch {
-    /* ignore */
-  }
+  clearLegacyLocalStorage()
   try {
     storageClear(sessionStorage)
   } catch {

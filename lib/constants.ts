@@ -61,6 +61,48 @@ export const TX_SOURCE_DEFICIT_COVER = "deficit_cover"
 export const TX_SOURCE_ENVELOPE_TRANSFER_IN = "envelope_transfer_in"
 export const TX_SOURCE_ENVELOPE_TRANSFER_OUT = "envelope_transfer_out"
 
+// ---------------------------------------------------------------------------
+// Financial Runway stack-move sources
+//
+// These mark transactions that rearrange the user's "stack" (cash + bitcoin +
+// loan liability) without being income the user earned or money the user spent:
+//   - Selling bitcoin is a CONVERSION of bitcoin into cash. It must never count
+//     as income or as a savings-goal credit (it does not grow net worth).
+//   - Opening, rolling, paying off, or liquidating a bitcoin-backed loan moves
+//     the stack together (cash ↔ liability ↔ collateral). None of these legs are
+//     income or spending.
+// Keeping them out of the income / savings-inflow / cash-inflow allowlists (and
+// out of user-facing spending) preserves the runway posting contract.
+// ---------------------------------------------------------------------------
+
+/** Proceeds leg when the user sells bitcoin — a bitcoin→cash conversion, not income. */
+export const TX_SOURCE_BTC_SALE_CONVERSION = "btc_sale_conversion"
+/** Cash received when a bitcoin-backed loan is opened (paired with a liability). */
+export const TX_SOURCE_LOAN_OPEN = "loan_open"
+/** Rolling / refinancing an existing loan into a new one (stack move, not spend). */
+export const TX_SOURCE_LOAN_ROLL = "loan_roll"
+/** Paying off a loan's balloon bill at maturity (stack move, not spend). */
+export const TX_SOURCE_LOAN_PAYOFF = "loan_payoff"
+/** Lender liquidates collateral to cover the bill (stack move, not spend). */
+export const TX_SOURCE_LOAN_LIQUIDATION = "loan_liquidation"
+
+/** Shared shopping — payer's own grocery share. */
+export const TX_SOURCE_SHOPPING_OWN_EXPENSE = "shopping_own_expense"
+/** Cash the payer advanced for someone else's groceries. Not personal spend. */
+export const TX_SOURCE_SHOPPING_ADVANCE_OUT = "shopping_advance_out"
+/** Cash returned when a co-shopper repays an advance. Not income. */
+export const TX_SOURCE_SHOPPING_ADVANCE_RECOVERY = "shopping_advance_recovery"
+/** Co-shopper's grocery spend recorded when they repay. */
+export const TX_SOURCE_SHOPPING_REPAYMENT_EXPENSE = "shopping_repayment_expense"
+/** Overpayment sent beyond outstanding debt (prepaid credit). */
+export const TX_SOURCE_SHOPPING_PREPAID_OUT = "shopping_prepaid_out"
+/** Overpayment received / unused prepaid refunded. Not income. */
+export const TX_SOURCE_SHOPPING_PREPAID_IN = "shopping_prepaid_in"
+/** Non-cash reclass: prior prepaid becomes grocery spend. */
+export const TX_SOURCE_SHOPPING_PREPAID_APPLY = "shopping_prepaid_apply"
+/** Offset row when a shared receipt or payment is corrected. */
+export const TX_SOURCE_SHOPPING_CORRECTION = "shopping_correction"
+
 export const ENVELOPE_FUNDING_BATCH_KIND_FUND = "fund"
 export const ENVELOPE_FUNDING_BATCH_KIND_SWEEP = "sweep"
 export const ENVELOPE_FUNDING_BATCH_KIND_REBALANCE = "rebalance"

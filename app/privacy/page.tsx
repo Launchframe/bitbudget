@@ -13,7 +13,15 @@ const encryptedItems = [
   "Transaction payee names and transaction notes are encrypted before storage.",
   "Recurring transaction payee names and notes are encrypted before storage.",
   "Backend-created transaction payee names and notes from connected services are encrypted with your public key so only your client can decrypt them.",
+  "Financial Runway journal entries, plan details, bitcoin-backed loans, and pending bitcoin sales are encrypted in your browser before they are saved.",
   "Your privacy key is stored on our servers only as a wrapped encrypted blob. For password or PIN users, the wrapping key is derived client-side. For Nostr users, browser extension encryption is used where available.",
+]
+
+const browserStorageItems = [
+  "sessionStorage holds short-lived onboarding progress, sign-in handoff flags, and form drafts.",
+  "sessionStorage may mirror your unlocked privacy key for the current browser session only; we do not store the raw privacy key in localStorage.",
+  "IndexedDB caches transactions as ciphertext for faster loads; decrypted payees and notes stay in memory while you use the app. Sign out deletes the per-user IndexedDB database.",
+  "localStorage holds UX preferences and optional encrypted Nostr fallback material — not your raw privacy key.",
 ]
 
 const serviceDataItems = [
@@ -142,6 +150,14 @@ export default function PrivacyPolicyPage() {
               financial account connectivity, optional email scanning, push notifications, and aggregate
               analytics. These providers may process the data needed to perform their services for BitBudget.
             </p>
+          </PolicySection>
+
+          <PolicySection title="Browser storage on your device">
+            <p>
+              BitBudget uses browser storage to speed up the app and remember preferences. Sensitive
+              budgeting text is not stored in plaintext in long-lived browser storage.
+            </p>
+            <PolicyList items={browserStorageItems} />
           </PolicySection>
 
           <PolicySection title="Your choices">

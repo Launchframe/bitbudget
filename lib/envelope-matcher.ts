@@ -1,5 +1,9 @@
-import { createHash } from "crypto"
 import { prisma } from "@/lib/db"
+import {
+  hashPayeeForMapping,
+  hashPayeeLegacy,
+  payeeMatchHashesForUser,
+} from "@/lib/payee-hash"
 import {
   collapsePayeeSoftKey,
   matchLongestAlias,
@@ -22,17 +26,22 @@ export function normalizePayee(payee: string): string {
   return normalizePayeeKey(payee)
 }
 
-/**
- * SHA-256 hash of a normalized payee key. Used for privacy-safe lookups
- * in the PayeeEnvelopeMapping table (payee text is never stored).
- */
+/** @deprecated Prefer {@link hashPayeeLegacy} or keyed hashes via {@link payeeMatchHashesForUser}. */
 export function hashPayee(normalizedPayee: string): string {
-  return createHash("sha256").update(normalizedPayee).digest("hex")
+  return hashPayeeLegacy(normalizedPayee)
 }
 
+/** @deprecated Use {@link payeeMatchHashesForUser} with the user's public key. */
 export function payeeMatchHashes(payee: string): string[] {
-  const { matchKeys } = buildPayeeMatchKeys(payee)
-  return matchKeys.map((k) => hashPayee(k))
+  return payeeMatchHashesForUser(payee, null)
+}
+
+async function userPublicKeyHex(userId: string): Promise<string | null> {
+  const row = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { publicKey: true },
+  })
+  return row?.publicKey ?? null
 }
 
 /**
@@ -104,9 +113,10 @@ async function lookupHashes(
   confidence: number,
 ): Promise<MatchResult | null> {
   const hashes = new Set<string>()
+  const pubKey = await userPublicKeyHex(userId)
   for (const p of payeeStrings) {
     if (!p.trim()) continue
-    for (const h of payeeMatchHashes(p)) {
+    for (const h of payeeMatchHashesForUser(p, pubKey)) {
       hashes.add(h)
     }
   }
@@ -178,9 +188,11 @@ export async function recordPayeeMapping(
   const { matchKeys } = buildPayeeMatchKeys(payee)
   if (matchKeys.length === 0) return
 
+  const pubKey = await userPublicKeyHex(userId)
+
   await Promise.all(
     matchKeys.map((key) => {
-      const hash = hashPayee(key)
+      const hash = hashPayeeForMapping(key, pubKey)
       return prisma.payeeEnvelopeMapping.upsert({
         where: { userId_payeeHash: { userId, payeeHash: hash } },
         create: { userId, payeeHash: hash, envelopeId, count: 1 },

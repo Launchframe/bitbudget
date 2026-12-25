@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
-import { normalizePayee, payeeMatchHashes } from "@/lib/envelope-matcher"
+import { normalizePayee } from "@/lib/envelope-matcher"
+import { payeeMatchHashesForUser } from "@/lib/payee-hash"
 
 const MAX_PAYEES = 500
 
@@ -34,12 +35,16 @@ export async function POST(req: NextRequest) {
   }
 
   const userId = session.user.id
+  const userRow = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { publicKey: true },
+  })
 
   const normalizedToHashes = new Map<string, string[]>()
   for (const payee of payees as string[]) {
     const norm = normalizePayee(payee)
     if (norm && !normalizedToHashes.has(norm)) {
-      normalizedToHashes.set(norm, payeeMatchHashes(payee))
+      normalizedToHashes.set(norm, payeeMatchHashesForUser(payee, userRow?.publicKey))
     }
   }
 

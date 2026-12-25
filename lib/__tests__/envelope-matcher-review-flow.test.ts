@@ -5,6 +5,9 @@ const mappingStore = new Set<string>()
 
 vi.mock("@/lib/db", () => ({
   prisma: {
+    user: {
+      findUnique: vi.fn(async () => ({ publicKey: "pk-test" })),
+    },
     payeeEnvelopeMapping: {
       findFirst: vi.fn(async ({ where }) => {
         const hit = where.payeeHash.in.find((h: string) => mappingStore.has(h))
@@ -22,11 +25,8 @@ vi.mock("@/lib/db", () => ({
   },
 }))
 
-import {
-  matchByHistory,
-  recordPayeeAliasAndMapping,
-  payeeMatchHashes,
-} from "@/lib/envelope-matcher"
+import { matchByHistory, recordPayeeAliasAndMapping } from "@/lib/envelope-matcher"
+import { payeeMatchHashesForUser } from "@/lib/payee-hash"
 
 describe("pending review save → auto-match", () => {
   beforeEach(() => {
@@ -37,7 +37,7 @@ describe("pending review save → auto-match", () => {
   it("matches a later AMZN import after user saved Amazon mapping", async () => {
     await recordPayeeAliasAndMapping("user-1", "AMZN MKTP US", "Amazon", "env-amazon")
 
-    const overlap = payeeMatchHashes("AMZN Mktp US").some((h) =>
+    const overlap = payeeMatchHashesForUser("AMZN Mktp US", "pk-test").some((h) =>
       mappingStore.has(h),
     )
     expect(overlap).toBe(true)
