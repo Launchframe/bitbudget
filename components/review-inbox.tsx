@@ -142,6 +142,9 @@ export function ReviewInbox() {
   const confirmableCount = pendingTransactions.filter(
     (pt) => pt.suggestedEnvelopeId,
   ).length
+  const unmatchedCount = pendingTransactions.filter(
+    (pt) => !pt.suggestedEnvelopeId,
+  ).length
 
   const editingPending = useMemo(
     () => pendingTransactions.find((pt) => pt.id === editingId) ?? null,
@@ -247,6 +250,21 @@ export function ReviewInbox() {
         )}
       </div>
 
+      {unmatchedCount > 0 && (
+        <div className="rounded-2xl border border-[#F7931A]/40 bg-[#F7931A]/5 px-4 py-3 text-sm text-foreground">
+          <p className="font-semibold">
+            {unmatchedCount === 1
+              ? "We couldn't match 1 transaction to an envelope"
+              : `We couldn't match ${unmatchedCount} transactions to an envelope`}
+          </p>
+          <p className="text-muted-foreground mt-1">
+            Pick an envelope and confirm (or edit the payee). We will remember that merchant name for
+            future bank imports—matching stays on your device and in your account, not sent to AI
+            services.
+          </p>
+        </div>
+      )}
+
       {/* Items */}
       <div className="flex flex-col gap-3">
         {pendingTransactions.length === 0 ? (
@@ -306,8 +324,8 @@ export function ReviewInbox() {
                     {envelope.name}
                   </span>
                 ) : (
-                  <span className="text-xs px-2 py-1 rounded-lg bg-[#1A1A1A] text-[#F7931A]">
-                    No envelope suggested
+                  <span className="text-xs px-2 py-1 rounded-lg bg-[#F7931A]/15 text-[#F7931A] border border-[#F7931A]/30">
+                    Unmatched merchant — choose envelope
                   </span>
                 )}
                 <div className="flex items-center gap-1 ml-auto">

@@ -1,10 +1,16 @@
 // @vitest-environment node
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
 vi.mock("@/lib/db", () => ({
   prisma: {
     payeeEnvelopeMapping: {
       findUnique: vi.fn(),
+      findFirst: vi.fn(),
+      upsert: vi.fn(),
+    },
+    payeeDisplayAlias: {
+      findMany: vi.fn(),
+      upsert: vi.fn(),
     },
     envelope: {
       findMany: vi.fn(),
@@ -13,7 +19,15 @@ vi.mock("@/lib/db", () => ({
 }))
 
 import { prisma } from "@/lib/db"
-import { normalizePayee, hashPayee, matchByHistory, matchByLLM } from "../envelope-matcher"
+import {
+  normalizePayee,
+  hashPayee,
+  matchByHistory,
+  matchEnvelope,
+  recordPayeeMapping,
+  recordPayeeAliasAndMapping,
+  payeeMatchHashes,
+} from "../envelope-matcher"
 
 describe("normalizePayee", () => {
   it("lowercases and trims", () => {
@@ -31,9 +45,7 @@ describe("normalizePayee", () => {
 
 describe("hashPayee", () => {
   it("produces consistent hashes", () => {
-    const a = hashPayee("starbucks")
-    const b = hashPayee("starbucks")
-    expect(a).toBe(b)
+    expect(hashPayee("starbucks")).toBe(hashPayee("starbucks"))
   })
 
   it("produces different hashes for different inputs", () => {
@@ -48,94 +60,117 @@ describe("hashPayee", () => {
 describe("matchByHistory", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    const aliasFind = prisma.payeeDisplayAlias.findMany as ReturnType<typeof vi.fn>
+    aliasFind.mockResolvedValue([])
   })
 
   it("returns match with high confidence when mapping exists", async () => {
-    const mockFindUnique = prisma.payeeEnvelopeMapping.findUnique as ReturnType<typeof vi.fn>
-    mockFindUnique.mockResolvedValue({
+    const hashes = payeeMatchHashes("Starbucks")
+    const mockFindFirst = prisma.payeeEnvelopeMapping.findFirst as ReturnType<typeof vi.fn>
+    mockFindFirst.mockResolvedValue({
       envelopeId: "env-123",
       count: 5,
     })
 
     const result = await matchByHistory("user-1", "Starbucks")
-    expect(result).toEqual({ envelopeId: "env-123", confidence: 0.95 })
+    expect(result).toEqual({ envelopeId: "env-123", confidence: 0.92 })
+    expect(mockFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          userId: "user-1",
+          payeeHash: { in: expect.arrayContaining(hashes) },
+        }),
+      }),
+    )
+  })
+
+  it("matches AMZN statement text after Amazon was saved", async () => {
+    const amazonHashes = payeeMatchHashes("Amazon")
+    const amznHashes = payeeMatchHashes("AMZN Mktp US")
+    const overlap = amazonHashes.filter((h) => amznHashes.includes(h))
+    expect(overlap.length).toBeGreaterThan(0)
+
+    const mockFindFirst = prisma.payeeEnvelopeMapping.findFirst as ReturnType<typeof vi.fn>
+    mockFindFirst.mockImplementation(async ({ where }) => {
+      const hit = overlap.find((h) => where.payeeHash.in.includes(h))
+      return hit ? { envelopeId: "env-amazon", count: 2 } : null
+    })
+
+    const result = await matchByHistory("user-1", "AMZN Mktp US*123")
+    expect(result?.envelopeId).toBe("env-amazon")
   })
 
   it("returns null when no mapping exists", async () => {
-    const mockFindUnique = prisma.payeeEnvelopeMapping.findUnique as ReturnType<typeof vi.fn>
-    mockFindUnique.mockResolvedValue(null)
+    const mockFindFirst = prisma.payeeEnvelopeMapping.findFirst as ReturnType<typeof vi.fn>
+    mockFindFirst.mockResolvedValue(null)
 
     const result = await matchByHistory("user-1", "New Place")
     expect(result).toBeNull()
   })
 })
 
-describe("matchByLLM", () => {
+describe("matchEnvelope", () => {
+  const fetchMock = vi.fn()
+
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.stubGlobal("fetch", vi.fn())
+    vi.stubGlobal("fetch", fetchMock)
+    process.env.OPENAI_API_KEY = "test-key-should-never-be-used"
+    const aliasFind = prisma.payeeDisplayAlias.findMany as ReturnType<typeof vi.fn>
+    aliasFind.mockResolvedValue([])
+    const mockFindFirst = prisma.payeeEnvelopeMapping.findFirst as ReturnType<typeof vi.fn>
+    mockFindFirst.mockResolvedValue(null)
   })
 
-  it("returns null when OPENAI_API_KEY is not set", async () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
     delete process.env.OPENAI_API_KEY
-
-    const mockFindMany = prisma.envelope.findMany as ReturnType<typeof vi.fn>
-    mockFindMany.mockResolvedValue([{ id: "env-1", name: "Groceries" }])
-
-    const result = await matchByLLM("user-1", "Trader Joes")
-    expect(result).toBeNull()
   })
 
-  it("parses LLM response and returns match", async () => {
-    process.env.OPENAI_API_KEY = "test-key"
+  it("makes zero outbound network calls on miss", async () => {
+    const result = await matchEnvelope("user-1", "Brand New Merchant LLC")
+    expect(result).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
 
-    const mockFindMany = prisma.envelope.findMany as ReturnType<typeof vi.fn>
-    mockFindMany.mockResolvedValue([
-      { id: "env-1", name: "Groceries" },
-      { id: "env-2", name: "Dining Out" },
-    ])
-
-    const mockFetch = globalThis.fetch as ReturnType<typeof vi.fn>
-    mockFetch.mockResolvedValue({
-      ok: true,
-      json: () =>
-        Promise.resolve({
-          choices: [
-            {
-              message: {
-                content: '{"envelope":"Groceries","confidence":0.8}',
-              },
-            },
-          ],
-        }),
-    })
-
-    const result = await matchByLLM("user-1", "Trader Joes")
-    expect(result).toEqual({ envelopeId: "env-1", confidence: 0.6 })
+describe("recordPayeeMapping", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    const upsert = prisma.payeeEnvelopeMapping.upsert as ReturnType<typeof vi.fn>
+    upsert.mockResolvedValue({})
   })
 
-  it("returns null when LLM response doesn't match any envelope", async () => {
-    process.env.OPENAI_API_KEY = "test-key"
+  it("upserts a hash for each local match key variant", async () => {
+    await recordPayeeMapping("user-1", "Wal-Mart #99", "env-groc")
+    const upsert = prisma.payeeEnvelopeMapping.upsert as ReturnType<typeof vi.fn>
+    expect(upsert.mock.calls.length).toBeGreaterThan(1)
+    const hashes = upsert.mock.calls.map((c) => c[0].where.userId_payeeHash.payeeHash)
+    expect(new Set(hashes).size).toBe(hashes.length)
+  })
+})
 
-    const mockFindMany = prisma.envelope.findMany as ReturnType<typeof vi.fn>
-    mockFindMany.mockResolvedValue([{ id: "env-1", name: "Groceries" }])
+describe("recordPayeeAliasAndMapping", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    const upsertMap = prisma.payeeEnvelopeMapping.upsert as ReturnType<typeof vi.fn>
+    upsertMap.mockResolvedValue({})
+    const upsertAlias = prisma.payeeDisplayAlias.upsert as ReturnType<typeof vi.fn>
+    upsertAlias.mockResolvedValue({})
+  })
 
-    const mockFetch = globalThis.fetch as ReturnType<typeof vi.fn>
-    mockFetch.mockResolvedValue({
-      ok: true,
-      json: () =>
-        Promise.resolve({
-          choices: [
-            {
-              message: {
-                content: '{"envelope":"Unknown Category","confidence":0.3}',
-              },
-            },
-          ],
-        }),
-    })
+  it("persists alias and mapping hashes for source and canonical payees", async () => {
+    await recordPayeeAliasAndMapping("user-1", "AMZN MKTP", "Amazon", "env-1")
+    expect(prisma.payeeDisplayAlias.upsert).toHaveBeenCalled()
+    expect(prisma.payeeEnvelopeMapping.upsert).toHaveBeenCalled()
+  })
+})
 
-    const result = await matchByLLM("user-1", "Trader Joes")
-    expect(result).toBeNull()
+describe("envelope-matcher module", () => {
+  it("does not import OpenAI helpers", async () => {
+    const fs = await import("node:fs/promises")
+    const src = await fs.readFile(new URL("../envelope-matcher.ts", import.meta.url), "utf8")
+    expect(src).not.toMatch(/openai/i)
+    expect(src).not.toMatch(/matchByLLM/)
   })
 })

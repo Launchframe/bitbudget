@@ -1648,10 +1648,11 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
     updates?: { payee?: string; amount?: number; date?: string; notes?: string | null; tags?: string[] },
   ) => {
     const pt = pendingTransactions.find((p) => p.id === id)
+    const sourcePayeePlain = pt?.payee?.trim() || undefined
     const payeePlain =
       (typeof updates?.payee === "string" ? updates.payee : pt?.payee)?.trim() || undefined
 
-    const body: Record<string, unknown> = { id, envelopeId, payeePlain }
+    const body: Record<string, unknown> = { id, envelopeId, payeePlain, sourcePayeePlain }
     if (updates) {
       if (updates.amount !== undefined) body.amount = updates.amount
       if (updates.date !== undefined) body.date = updates.date
