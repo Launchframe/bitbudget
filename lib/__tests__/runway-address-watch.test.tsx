@@ -91,8 +91,10 @@ describe("RunwayAddressWatch", () => {
     ])
     render(<RunwayAddressWatch />)
 
-    fireEvent.change(screen.getByLabelText("Bitcoin address"), { target: { value: ADDED } })
-    fireEvent.click(screen.getByRole("button", { name: "Add address" }))
+    fireEvent.change(screen.getByLabelText("Bitcoin address or account xpub"), {
+      target: { value: ADDED },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Add wallet" }))
     expect(screen.getByText(/Checking…/)).toBeInTheDocument()
 
     fireEvent.click(screen.getAllByRole("button", { name: "Remove this address" })[0]!)
@@ -113,8 +115,10 @@ describe("RunwayAddressWatch", () => {
     ])
     render(<RunwayAddressWatch />)
 
-    fireEvent.change(screen.getByLabelText("Bitcoin address"), { target: { value: ADDED } })
-    fireEvent.click(screen.getByRole("button", { name: "Add address" }))
+    fireEvent.change(screen.getByLabelText("Bitcoin address or account xpub"), {
+      target: { value: ADDED },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Add wallet" }))
     await finishLookup({ address: ADDED }, 400)
 
     expect(screen.getByRole("alert")).toHaveTextContent(/Couldn't look up/)

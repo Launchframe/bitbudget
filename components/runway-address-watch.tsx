@@ -19,9 +19,10 @@ import {
   spendAmountUsdFromSend,
 } from "@/lib/chain-spend"
 import {
+  beginChainActivityPurposeWrite,
+  completeChainActivityPurposeWrite,
   getChainActivityPurposeServerSnapshot,
   getChainActivityPurposeSnapshot,
-  setChainActivityPurpose,
   subscribeChainActivityPurpose,
 } from "@/lib/chain-activity-purpose-store"
 import { todayTransactionCalendarDay } from "@/lib/transaction-dates"
@@ -231,6 +232,8 @@ export function RunwayAddressWatch() {
 
   async function onMarkSpending(row: AddressChainMovement) {
     if (!currentUserId || markBusyTxid) return
+    const userIdAtStart = currentUserId
+    const purposeWriteGuard = beginChainActivityPurposeWrite()
     const purpose: ChainActivityPurpose = purposes[row.txid]?.purpose ?? "uncategorized"
     const btcPriceUsd = btcPriceForSend(row)
     if (
@@ -274,7 +277,7 @@ export function RunwayAddressWatch() {
         setError("Couldn't save that spend. Try again.")
         return
       }
-      setChainActivityPurpose(currentUserId, row.txid, { purpose: "spend" })
+      completeChainActivityPurposeWrite(userIdAtStart, row.txid, { purpose: "spend" }, purposeWriteGuard)
     } finally {
       setMarkBusyTxid(null)
     }
