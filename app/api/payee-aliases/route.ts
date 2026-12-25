@@ -8,7 +8,7 @@ import {
 } from "@/lib/client-sensitive-field"
 import { loadUserClientEncryptionMeta } from "@/lib/user-client-encryption"
 
-const MAX_LEN = 200
+import { assertPlaintextLabelLength, assertSealedFieldLength } from "@/lib/sealed-field-limits"
 
 export async function GET() {
   const session = await auth()
@@ -69,8 +69,20 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     )
   }
-  if (sourceLabelEnc.length > MAX_LEN || canonicalPayee.length > MAX_LEN) {
-    return NextResponse.json({ error: "Field too long" }, { status: 400 })
+  try {
+    if (!requiresEncryption) {
+      if (typeof (body as { sourceLabel?: unknown }).sourceLabel === "string") {
+        assertPlaintextLabelLength((body as { sourceLabel: string }).sourceLabel, "sourceLabel")
+      }
+      if (typeof (body as { canonicalPayee?: unknown }).canonicalPayee === "string") {
+        assertPlaintextLabelLength((body as { canonicalPayee: string }).canonicalPayee, "canonicalPayee")
+      }
+    }
+    assertSealedFieldLength(sourceLabelEnc, "sourceNormalized")
+    assertSealedFieldLength(canonicalPayee, "canonicalPayee")
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "Invalid field length"
+    return NextResponse.json({ error: msg }, { status: 400 })
   }
 
   try {

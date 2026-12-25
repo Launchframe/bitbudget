@@ -34,6 +34,8 @@ import { parseCSVFile } from "@/lib/csv"
 import type { CsvParseResult, ParsedTransaction } from "@/lib/csv"
 import type { Transaction } from "@/lib/data"
 import { resolveImportCrypto } from "@/lib/resolve-import-encrypt-fn"
+import { buildImportEnvelopeHashMaps } from "@/lib/import-envelope-maps"
+import { generateKeyPairFromSeed, hexToUint8, publicKeyToHex } from "@/lib/crypto"
 import { transactionCollisionKey } from "@/lib/transaction-dedup"
 import { makeDedupeKeyComputer, type DedupeKeyComputer } from "@/lib/import-dedupe-key"
 
@@ -291,6 +293,8 @@ export function CSVImportDialog({
     try {
       let encrypt: EncryptFn
       let dedupeComputer: DedupeKeyComputer | null
+      let envelopeNameHashes: Record<string, string> | undefined
+      let envelopeSealedNames: Record<string, string> | undefined
       if (encryptFnProp) {
         encrypt = encryptFnProp
         dedupeComputer = makeDedupeKeyComputerProp?.() ?? null
@@ -304,6 +308,21 @@ export function CSVImportDialog({
         }
         encrypt = crypto.encrypt
         dedupeComputer = makeDedupeKeyComputer(crypto.seedHex)
+        const secretKey = hexToUint8(crypto.seedHex)
+        const { publicKey } = generateKeyPairFromSeed(secretKey)
+        const maps = await buildImportEnvelopeHashMaps(
+          parseResult.transactions.map((t) => t.envelopeName),
+          mapping,
+          {
+            seedHex: crypto.seedHex,
+            secretKey,
+            publicKeyHex: publicKeyToHex(publicKey),
+            encryptName: encrypt,
+            accountUsesEncryption: true,
+          },
+        )
+        envelopeNameHashes = maps.envelopeNameHashes
+        envelopeSealedNames = maps.envelopeSealedNames
       }
 
       const skipEnv = skippedNames()
@@ -372,6 +391,9 @@ export function CSVImportDialog({
           body: JSON.stringify({
             transactions: chunk,
             envelopeMapping: mapping,
+            ...(envelopeNameHashes
+              ? { envelopeNameHashes, envelopeSealedNames }
+              : {}),
           }),
         })
 

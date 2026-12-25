@@ -4,6 +4,7 @@ import { useState, useMemo, useRef, useEffect, useCallback } from "react"
 import { useApp, type TransactionPrefill } from "@/lib/app-context"
 import { openSealedString } from "@/lib/client-sensitive-field"
 import { buildEncryptedPayeeAliasBody } from "@/lib/payee-alias-payload"
+import { deriveLookupHmacKeyBytesClient } from "@/lib/label-lookup-hash-client"
 import { uint8ToHex } from "@/lib/crypto"
 import type { TransactionType, Transaction } from "@/lib/data"
 import { formatUsdPrecise } from "@/lib/data"
@@ -572,11 +573,14 @@ export function NewTransactionDialog() {
     setAliasSaveMessage(null)
     try {
       const pub = getPrivacyPublicKey()
+      const secret = getPrivacySecretKey()
+      const lookupKeyBytes = secret ? await deriveLookupHmacKeyBytesClient(secret) : null
       const aliasBody = await buildEncryptedPayeeAliasBody(
         importSourcePayee,
         payee.trim(),
         encryptForStorage,
         pub ? uint8ToHex(pub) : null,
+        lookupKeyBytes,
       )
       const res = await fetch("/api/payee-aliases", {
         method: "POST",

@@ -15,6 +15,9 @@ import {
   fuzzyMatchCollapsedKey,
   levenshteinDistance,
 } from "@/lib/payee-match-keys"
+import { hashStoredLabelKey } from "@/lib/client-sensitive-field"
+import { encryptFieldForUser } from "@/lib/server-encrypt"
+import { loadUserClientEncryptionMeta } from "@/lib/user-client-encryption"
 
 interface MatchResult {
   envelopeId: string
@@ -245,8 +248,14 @@ export async function recordPayeeAliasAndMapping(
   const canon = canonicalPayee.trim()
   if (!canon) return
 
-  const pubKey = await userPublicKeyHex(userId)
-  const sourceHash = hashPayeeForMapping(sourceNormalized, pubKey)
+  const { requiresEncryption, publicKeyHex } = await loadUserClientEncryptionMeta(userId)
+  const sourceHash = hashStoredLabelKey(sourceNormalized, publicKeyHex)
+  let sourceStored = sourceNormalized
+  let canonStored = canon
+  if (requiresEncryption && publicKeyHex) {
+    sourceStored = encryptFieldForUser(sourceNormalized, publicKeyHex) ?? sourceNormalized
+    canonStored = encryptFieldForUser(canon, publicKeyHex) ?? canon
+  }
 
   await prisma.payeeDisplayAlias.upsert({
     where: {
@@ -255,10 +264,10 @@ export async function recordPayeeAliasAndMapping(
     create: {
       userId,
       sourceHash,
-      sourceNormalized,
-      canonicalPayee: canon,
+      sourceNormalized: sourceStored,
+      canonicalPayee: canonStored,
     },
-    update: { canonicalPayee: canon, sourceNormalized },
+    update: { canonicalPayee: canonStored, sourceNormalized: sourceStored },
   })
 
   await recordPayeeMapping(userId, sourceLabel, envelopeId)

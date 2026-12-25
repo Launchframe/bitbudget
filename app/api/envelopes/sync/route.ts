@@ -13,6 +13,8 @@ import {
   hasUnresolvedSavingsDraft,
   resolveSavingsDraftIds,
 } from "@/lib/envelope-sync-savings"
+import { looksLikeAsymmetricCiphertext } from "@/lib/crypto"
+import { resolveEnvelopeLabelCreateFields } from "@/lib/server-envelope-label"
 
 const TMP_PREFIX = "__bb_sync_tmp_"
 
@@ -20,6 +22,7 @@ type SyncBody = {
   envelopes?: Array<{
     id?: string
     name?: string
+    nameHash?: string
     color?: string
     icon?: string | null
     monthlyAllotment?: number
@@ -53,6 +56,7 @@ export async function POST(req: NextRequest) {
   const normalized: Array<{
     id?: string
     name: string
+    nameHash?: string
     color: string
     icon?: string | null
     monthlyAllotment: number
@@ -66,7 +70,9 @@ export async function POST(req: NextRequest) {
     if (name.startsWith(TMP_PREFIX)) {
       return NextResponse.json({ error: "This envelope name is reserved" }, { status: 400 })
     }
-    const nameKey = name.toLowerCase()
+    const nameHashIn =
+      typeof row.nameHash === "string" && row.nameHash.trim() ? row.nameHash.trim() : undefined
+    const nameKey = nameHashIn ?? (looksLikeAsymmetricCiphertext(name) ? name : name.toLowerCase())
     if (seenNameKeys.has(nameKey)) {
       return NextResponse.json({ error: "Duplicate envelope names in request" }, { status: 400 })
     }
@@ -74,6 +80,7 @@ export async function POST(req: NextRequest) {
     normalized.push({
       id: typeof row.id === "string" && row.id.length > 0 ? row.id : undefined,
       name,
+      nameHash: nameHashIn,
       color: typeof row.color === "string" && row.color.length > 0 ? row.color : "#F7931A",
       icon: row.icon === undefined ? undefined : row.icon,
       monthlyAllotment:
@@ -161,23 +168,34 @@ export async function POST(req: NextRequest) {
 
       for (const d of withIds) {
         const isSystemSavings = systemSavId !== undefined && d.id === systemSavId
+        if (isSystemSavings) {
+          await tx.envelope.update({
+            where: { id: d.id },
+            data: {
+              name: RESERVED_SAVINGS_ENVELOPE_NAME,
+              monthlyAllotment: 0,
+              color: d.color,
+              archived: false,
+              systemRole: SYSTEM_ENVELOPE_ROLE_SAVINGS,
+              ...(d.icon !== undefined ? { icon: d.icon } : {}),
+            },
+          })
+          continue
+        }
+        const label = await resolveEnvelopeLabelCreateFields(userId, {
+          plaintextName: looksLikeAsymmetricCiphertext(d.name) ? "" : d.name,
+          sealedName: looksLikeAsymmetricCiphertext(d.name) ? d.name : undefined,
+          nameHash: d.nameHash,
+        })
         await tx.envelope.update({
           where: { id: d.id },
-          data: isSystemSavings
-            ? {
-                name: RESERVED_SAVINGS_ENVELOPE_NAME,
-                monthlyAllotment: 0,
-                color: d.color,
-                archived: false,
-                systemRole: SYSTEM_ENVELOPE_ROLE_SAVINGS,
-                ...(d.icon !== undefined ? { icon: d.icon } : {}),
-              }
-            : {
-                name: d.name,
-                color: d.color,
-                ...(d.icon !== undefined ? { icon: d.icon } : {}),
-                monthlyAllotment: d.monthlyAllotment,
-              },
+          data: {
+            name: label.name,
+            nameHash: label.nameHash,
+            color: d.color,
+            ...(d.icon !== undefined ? { icon: d.icon } : {}),
+            monthlyAllotment: d.monthlyAllotment,
+          },
         })
       }
 
@@ -187,11 +205,17 @@ export async function POST(req: NextRequest) {
         if (isReservedSavingsEnvelopeName(d.name)) {
           throw new Error("RESERVED_SAVINGS_UNRESOLVED")
         }
+        const label = await resolveEnvelopeLabelCreateFields(userId, {
+          plaintextName: looksLikeAsymmetricCiphertext(d.name) ? "" : d.name,
+          sealedName: looksLikeAsymmetricCiphertext(d.name) ? d.name : undefined,
+          nameHash: d.nameHash,
+        })
         createdRows.push(
           await tx.envelope.create({
             data: {
               userId,
-              name: d.name,
+              name: label.name,
+              nameHash: label.nameHash,
               color: d.color,
               icon: d.icon,
               monthlyAllotment: d.monthlyAllotment,

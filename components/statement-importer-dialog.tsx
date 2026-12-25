@@ -31,6 +31,8 @@ import type { PayeeMatchCandidate } from "@/lib/transaction-dedup"
 import { clearDraft, loadDraft, saveDraft } from "@/lib/draft-storage"
 import type { PayeeAliasRule } from "@/lib/payee-canonical"
 import { matchLongestAlias, normalizePayeeKey } from "@/lib/payee-canonical"
+import { decryptPayeeAliasRows, postEncryptedPayeeAlias } from "@/lib/payee-alias-client"
+import { uint8ToHex } from "@/lib/crypto"
 import { analyzeCreditRouting } from "@/lib/import-credit-routing"
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -225,7 +227,14 @@ export function StatementImporterDialog({
   initialData?: StatementImporterPrefill | null
   pendingBatchId?: string | null
 }) {
-  const { state, navigateTo, hasPremiumFeatures } = useApp()
+  const {
+    state,
+    navigateTo,
+    hasPremiumFeatures,
+    encryptForStorage,
+    getPrivacyPublicKey,
+    getPrivacySecretKey,
+  } = useApp()
   const monthlyIncome = state.monthlyIncome ?? 0
 
   // ── Core step/file state ──
@@ -523,7 +532,7 @@ export function StatementImporterDialog({
       void loadEnvelopes()
       void loadAliases()
     }
-  }, [open, initialData, pendingBatchId])
+  }, [open, initialData, pendingBatchId, loadAliases])
 
   // ─── Draft persistence ───────────────────────────────────────────────────────
   useEffect(() => {
@@ -587,7 +596,7 @@ export function StatementImporterDialog({
       }
     }
     void loadPendingBatch()
-  }, [pendingBatchId, open])
+  }, [pendingBatchId, open, loadAliases])
 
   // ─── Undo countdown ──────────────────────────────────────────────────────────
   useEffect(() => {
@@ -626,12 +635,16 @@ export function StatementImporterDialog({
     } catch {}
   }
 
-  async function loadAliases() {
+  const loadAliases = useCallback(async () => {
     try {
       const res = await fetch("/api/payee-aliases")
-      if (res.ok) setLoadedAliases(await res.json() as PayeeAliasRule[])
+      if (res.ok) {
+        const rows = await res.json() as Array<{ sourceNormalized: string; canonicalPayee: string }>
+        const secret = getPrivacySecretKey()
+        setLoadedAliases(decryptPayeeAliasRows(rows, secret, !secret))
+      }
     } catch {}
-  }
+  }, [getPrivacySecretKey])
 
   async function loadEnvelopeSuggestions(payeesToCheck: string[]) {
     if (payeesToCheck.length === 0) return
@@ -966,13 +979,21 @@ export function StatementImporterDialog({
         }
 
         // Save new aliases
+        const pub = getPrivacyPublicKey()
+        const secret = getPrivacySecretKey()
         for (const [source, canonical] of Object.entries(localAliases)) {
-          const alreadyLoaded = loadedAliases.some(a => a.sourceNormalized === normalizePayeeKey(source) && a.canonicalPayee === canonical)
+          const alreadyLoaded = loadedAliases.some(
+            (a) =>
+              normalizePayeeKey(a.sourceNormalized) === normalizePayeeKey(source) &&
+              normalizePayeeKey(a.canonicalPayee) === normalizePayeeKey(canonical),
+          )
           if (!alreadyLoaded) {
-            await fetch("/api/payee-aliases", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ sourceLabel: source, canonicalPayee: canonical }),
+            await postEncryptedPayeeAlias(source, canonical, {
+              accountUsesEncryption: Boolean(pub),
+              publicKey: pub,
+              secretKey: secret,
+              publicKeyHex: pub ? uint8ToHex(pub) : null,
+              seal: encryptForStorage,
             }).catch(() => {})
           }
         }

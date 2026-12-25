@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { assertClientEncryptedString } from "@/lib/client-sensitive-field"
 import { loadUserClientEncryptionMeta } from "@/lib/user-client-encryption"
+import { assertSealedFieldLength } from "@/lib/sealed-field-limits"
 
 export async function GET() {
   const session = await auth()
@@ -44,8 +45,10 @@ export async function POST(req: NextRequest) {
   const payeeStr = String(payee).trim()
   const labelStr = label != null ? String(label).trim() || null : null
   try {
+    assertSealedFieldLength(payeeStr, "payee")
     assertClientEncryptedString(payeeStr, { userHasEncryption: requiresEncryption, field: "payee" })
     if (labelStr) {
+      assertSealedFieldLength(labelStr, "label")
       assertClientEncryptedString(labelStr, { userHasEncryption: requiresEncryption, field: "label" })
     }
   } catch (e) {

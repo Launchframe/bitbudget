@@ -3,7 +3,7 @@ import {
   encryptFieldAsymmetric,
   looksLikeAsymmetricCiphertext,
 } from "@/lib/crypto"
-import { hashPayeeForUser, hashPayeeLegacy } from "@/lib/payee-hash"
+import { primaryLabelLookupDigest } from "@/lib/label-lookup-hash"
 
 export function isClientEncryptionRequired(user: {
   encryptedPrivacyKey: string | null | undefined
@@ -16,12 +16,19 @@ export function isClientEncryptionRequired(user: {
 export function hashStoredLabelKey(
   plaintext: string,
   userPublicKeyHex: string | null | undefined,
+  lookupKeyBytes?: Uint8Array | null,
 ): string {
-  const key = plaintext.trim()
-  if (userPublicKeyHex?.trim()) {
-    return hashPayeeForUser(key, userPublicKeyHex.trim())
-  }
-  return hashPayeeLegacy(key)
+  return primaryLabelLookupDigest(plaintext, {
+    lookupKeyBytes: lookupKeyBytes ?? undefined,
+    userPublicKeyHex,
+  })
+}
+
+export function applyPlaintextNameToSealedRow<T extends { name: string }>(
+  row: T,
+  plaintextName: string,
+): T {
+  return { ...row, name: plaintextName }
 }
 
 export function assertClientEncryptedString(
@@ -56,6 +63,11 @@ export function openSealedString(
 
 export function sealTagsForStorage(tags: string[], publicKey: Uint8Array): string {
   return encryptFieldAsymmetric(JSON.stringify(tags), publicKey)
+}
+
+/** Prefer sealing even an empty tag list when encryption is active (stable ciphertext). */
+export function sealTagsForStorageOrEmpty(tags: string[], publicKey: Uint8Array): string {
+  return sealTagsForStorage(tags, publicKey)
 }
 
 export function parseEncryptedTagsJson(

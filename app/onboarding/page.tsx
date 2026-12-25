@@ -51,6 +51,13 @@ import {
 } from "@/lib/crypto"
 import { setCachedPrivacyKeyHex } from "@/lib/privacy-key-storage"
 import { syncUserPublicKey } from "@/lib/sync-user-public-key"
+import { resolveImportCrypto } from "@/lib/resolve-import-encrypt-fn"
+import {
+  buildEnvelopeSyncPayload,
+  matchServerEnvelopeIdByHash,
+} from "@/lib/envelope-sync-client"
+import { storedLabelHashForWrite } from "@/lib/client-lookup-label"
+import { generateKeyPairFromSeed, hexToUint8, publicKeyToHex } from "@/lib/crypto"
 import {
   getPendingNsec,
   clearPendingNsec,
@@ -1198,12 +1205,19 @@ export default function OnboardingPage() {
     setEnvelopeStepError(null)
     try {
       let listForSync = list
+      const importCrypto = await resolveImportCrypto()
+      const secretKey = importCrypto ? hexToUint8(importCrypto.seedHex) : null
+      const publicKey = secretKey ? generateKeyPairFromSeed(secretKey).publicKey : null
+      const publicKeyHex = publicKey ? publicKeyToHex(publicKey) : null
+      const accountUsesEncryption = Boolean(importCrypto)
+
       if (listForSync.some(e => !e.id)) {
         const res = await fetch("/api/envelopes")
         if (res.ok) {
           const server = await res.json() as Array<{
             id: string
             name: string
+            nameHash?: string | null
             archived?: boolean
             deletedAt?: string | null
             systemRole?: string | null
@@ -1214,21 +1228,40 @@ export default function OnboardingPage() {
             const key = s.name.toLocaleLowerCase()
             if (!byName.has(key)) byName.set(key, s.id)
           }
-          listForSync = listForSync.map(d => {
-            if (d.id) return d
-            const matchedId = byName.get(d.name.trim().toLocaleLowerCase())
-            return matchedId ? { ...d, id: matchedId } : d
-          })
+          listForSync = await Promise.all(
+            listForSync.map(async (d) => {
+              if (d.id) return d
+              if (secretKey) {
+                const nameHash = await storedLabelHashForWrite(d.name.trim(), {
+                  secretKey,
+                  publicKeyHex,
+                })
+                const matchedByHash = matchServerEnvelopeIdByHash(d.name, nameHash, server)
+                if (matchedByHash) return { ...d, id: matchedByHash }
+              }
+              const matchedId = byName.get(d.name.trim().toLocaleLowerCase())
+              return matchedId ? { ...d, id: matchedId } : d
+            }),
+          )
         }
       }
+
+      const syncEnvelopes = importCrypto && secretKey && publicKey
+        ? await buildEnvelopeSyncPayload(listForSync, {
+            secretKey,
+            publicKey,
+            accountUsesEncryption,
+          })
+        : listForSync.map((e) => ({ ...e, nameHash: undefined }))
 
       const syncRes = await fetch("/api/envelopes/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          envelopes: listForSync.map(e => ({
+          envelopes: syncEnvelopes.map((e) => ({
             id: e.id,
             name: e.name,
+            nameHash: e.nameHash,
             color: e.color,
             icon: e.icon,
             monthlyAllotment: e.monthlyAllotment,

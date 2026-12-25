@@ -88,7 +88,9 @@ export async function POST(req: NextRequest) {
   }
 
   const hashes: string[] = Array.isArray(payeeMappingHashes)
-    ? payeeMappingHashes.filter((h: unknown): h is string => typeof h === "string" && h.trim())
+    ? payeeMappingHashes.filter(
+        (h: unknown): h is string => typeof h === "string" && h.trim().length > 0,
+      )
     : []
   if (hashes.length > 0) {
     await recordPayeeMappingByHashes(session.user.id, hashes, envelopeId)

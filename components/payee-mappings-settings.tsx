@@ -19,6 +19,7 @@ import { Trash2, Link2, Loader2, X, ChevronDown } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { openSealedString } from "@/lib/client-sensitive-field"
 import { buildEncryptedPayeeAliasBody } from "@/lib/payee-alias-payload"
+import { deriveLookupHmacKeyBytesClient } from "@/lib/label-lookup-hash-client"
 import { uint8ToHex } from "@/lib/crypto"
 
 type AliasRow = { id: string; sourceNormalized: string; canonicalPayee: string }
@@ -115,11 +116,14 @@ export function PayeeMappingsSettings() {
     setFormBusy(true)
     try {
       const pub = getPrivacyPublicKey()
+      const secret = getPrivacySecretKey()
+      const lookupKeyBytes = secret ? await deriveLookupHmacKeyBytesClient(secret) : null
       const aliasBody = await buildEncryptedPayeeAliasBody(
         src,
         canon,
         encryptForStorage,
         pub ? uint8ToHex(pub) : null,
+        lookupKeyBytes,
       )
       const res = await fetch("/api/payee-aliases", {
         method: "POST",
@@ -157,11 +161,14 @@ export function PayeeMappingsSettings() {
       for (const v of cluster.variants) {
         if (normalizePayeeKey(v.displayName) === normalizePayeeKey(canonicalDisplay)) continue
         const pub = getPrivacyPublicKey()
+        const secret = getPrivacySecretKey()
+        const lookupKeyBytes = secret ? await deriveLookupHmacKeyBytesClient(secret) : null
         const aliasBody = await buildEncryptedPayeeAliasBody(
           v.displayName,
           canonicalDisplay,
           encryptForStorage,
           pub ? uint8ToHex(pub) : null,
+          lookupKeyBytes,
         )
         const res = await fetch("/api/payee-aliases", {
           method: "POST",

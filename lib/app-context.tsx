@@ -43,10 +43,12 @@ import {
 } from "@/lib/crypto"
 import { ENCRYPTED_DISPLAY } from "@/lib/encrypted-display"
 import {
-  hashStoredLabelKey,
+  applyPlaintextNameToSealedRow,
   openSealedString,
   sealTagsForStorage,
 } from "@/lib/client-sensitive-field"
+import { storedLabelHashForWrite } from "@/lib/client-lookup-label"
+import { sealForStorage } from "@/lib/seal-for-storage"
 import { collectPayeeMappingHashesClient } from "@/lib/payee-digest-client"
 import { makeDedupeKeyComputer, type DedupeKeyComputer } from "@/lib/import-dedupe-key"
 import { requestBulkDeleteTransactions } from "@/lib/bulk-delete-client"
@@ -1315,10 +1317,14 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
       let body: Record<string, unknown> = { ...envelope }
       if (publicKeyRef.current) {
         const pubHex = uint8ToHex(publicKeyRef.current)
+        const nameHash = await storedLabelHashForWrite(envelope.name, {
+          secretKey: privacyKeyRef.current,
+          publicKeyHex: pubHex,
+        })
         body = {
           ...body,
           name: encryptFieldAsymmetric(envelope.name, publicKeyRef.current),
-          nameHash: hashStoredLabelKey(envelope.name, pubHex),
+          nameHash,
         }
       }
       const res = await fetch("/api/envelopes", {
@@ -1327,11 +1333,12 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
         body: JSON.stringify(body),
       })
       if (res.ok) {
-        const created = await res.json()
+        const created = await res.json() as Envelope
+        const display = applyPlaintextNameToSealedRow(created, envelope.name)
         setState(prev => ({
           ...prev,
           envelopes: prev.envelopes.map(e =>
-            e.id === optimisticId ? created : e,
+            e.id === optimisticId ? display : e,
           ),
         }))
       }
@@ -1358,7 +1365,10 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
         updates.name && publicKeyRef.current
           ? {
               name: encryptFieldAsymmetric(updates.name, publicKeyRef.current),
-              nameHash: hashStoredLabelKey(updates.name, uint8ToHex(publicKeyRef.current)),
+              nameHash: await storedLabelHashForWrite(updates.name, {
+                secretKey: privacyKeyRef.current,
+                publicKeyHex: uint8ToHex(publicKeyRef.current),
+              }),
             }
           : {}
       await fetch("/api/envelopes", {
@@ -1631,9 +1641,13 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
       let body: Record<string, unknown> = { name: trimmed }
       if (publicKeyRef.current) {
         const pubHex = uint8ToHex(publicKeyRef.current)
+        const nameHash = await storedLabelHashForWrite(trimmed, {
+          secretKey: privacyKeyRef.current,
+          publicKeyHex: pubHex,
+        })
         body = {
           name: encryptFieldAsymmetric(trimmed, publicKeyRef.current),
-          nameHash: hashStoredLabelKey(trimmed, pubHex),
+          nameHash,
         }
       }
       const res = await fetch("/api/tags", {
@@ -1642,7 +1656,7 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
         body: JSON.stringify(body),
       })
       if (res.ok) {
-        const created = await res.json() as Tag
+        const created = applyPlaintextNameToSealedRow(await res.json() as Tag, trimmed)
         setState(prev => ({
           ...prev,
           tags: prev.tags.map(t => (t.id === optimisticId ? created : t)),
@@ -1675,8 +1689,10 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
   }, [])
 
   const encryptForStorage = useCallback(async (plaintext: string): Promise<string> => {
-    if (!publicKeyRef.current || !plaintext) return plaintext
-    return encryptFieldAsymmetric(plaintext, publicKeyRef.current)
+    return sealForStorage(plaintext, {
+      accountUsesEncryption: accountUsesEncryptionRef.current,
+      publicKey: publicKeyRef.current,
+    })
   }, [])
 
   const getPrivacySecretKey = useCallback(() => privacyKeyRef.current, [])

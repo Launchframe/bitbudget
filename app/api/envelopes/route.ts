@@ -10,6 +10,7 @@ import {
   hashStoredLabelKey,
 } from "@/lib/client-sensitive-field"
 import { loadUserClientEncryptionMeta } from "@/lib/user-client-encryption"
+import { assertSealedFieldLength } from "@/lib/sealed-field-limits"
 
 const ALLOWED_SWEEP_POLICIES = new Set([
   SWEEP_POLICY_RESET,
@@ -50,6 +51,7 @@ export async function GET(req: NextRequest) {
       envelopes.map(e => ({
         id: e.id,
         name: e.name,
+        nameHash: e.nameHash,
         monthlyAllotment: e.monthlyAllotment,
         color: e.color,
         icon: e.icon,
@@ -78,6 +80,7 @@ export async function GET(req: NextRequest) {
     envelopes.map(e => ({
       id: e.id,
       name: e.name,
+      nameHash: e.nameHash,
       monthlyAllotment: e.monthlyAllotment,
       color: e.color,
       icon: e.icon,
@@ -116,6 +119,7 @@ export async function POST(req: NextRequest) {
   const trimmedName = name.trim()
   const { requiresEncryption, publicKeyHex } = await loadUserClientEncryptionMeta(session.user.id)
   try {
+    assertSealedFieldLength(trimmedName, "name")
     assertClientEncryptedString(trimmedName, {
       userHasEncryption: requiresEncryption,
       field: "name",

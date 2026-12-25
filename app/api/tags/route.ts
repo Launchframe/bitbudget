@@ -6,6 +6,7 @@ import {
   hashStoredLabelKey,
 } from "@/lib/client-sensitive-field"
 import { loadUserClientEncryptionMeta } from "@/lib/user-client-encryption"
+import { assertSealedFieldLength } from "@/lib/sealed-field-limits"
 
 export async function GET() {
   const session = await auth()
@@ -36,6 +37,7 @@ export async function POST(req: NextRequest) {
   const { requiresEncryption, publicKeyHex } = await loadUserClientEncryptionMeta(session.user.id)
   const trimmed = name.trim()
   try {
+    assertSealedFieldLength(trimmed, "name")
     assertClientEncryptedString(trimmed, { userHasEncryption: requiresEncryption, field: "name" })
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Encryption required"

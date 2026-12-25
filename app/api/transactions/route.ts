@@ -191,7 +191,7 @@ export async function POST(req: NextRequest) {
       }
       tagsStored = tags
     } else if (Array.isArray(tags) && tags.every((x) => typeof x === "string")) {
-      if (requiresFieldEncryption) {
+      if (requiresFieldEncryption && tags.length > 0) {
         return NextResponse.json({ error: "tags must be client-encrypted" }, { status: 400 })
       }
       tagsStored = JSON.stringify(tags)
@@ -402,7 +402,7 @@ export async function PUT(req: NextRequest) {
       }
       tagsStoredPut = tags
     } else if (Array.isArray(tags) && tags.every((x) => typeof x === "string")) {
-      if (requiresFieldEncryption) {
+      if (requiresFieldEncryption && tags.length > 0) {
         return NextResponse.json({ error: "tags must be client-encrypted" }, { status: 400 })
       }
       tagsStoredPut = JSON.stringify(tags)
