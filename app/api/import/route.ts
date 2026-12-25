@@ -5,6 +5,8 @@ import { getBtcPriceForDate, usdToSats } from "@/lib/btc-price"
 import { PRESET_ENVELOPE_COLORS } from "@/lib/constants"
 import { suggestIcon } from "@/lib/envelope-icon-suggest"
 import type { TransactionSource } from "@/lib/data"
+import { looksLikeAsymmetricCiphertext } from "@/lib/crypto"
+import { resolveEnvelopeLabelCreateFields } from "@/lib/server-envelope-label"
 import {
   guardUserPlaintextTransactionWrite,
   PlaintextTransactionWriteForbiddenError,
@@ -85,9 +87,22 @@ export async function POST(req: NextRequest) {
     dateRange?: { from: string; to: string }
     /** Parsed statement format identifier. */
     statementFormat?: string
+    /** Lowercase CSV envelope name → client lookup digest. */
+    envelopeNameHashes?: Record<string, string>
+    /** Lowercase CSV envelope name → sealed ciphertext for new envelopes. */
+    envelopeSealedNames?: Record<string, string>
   }
 
-  const { transactions, envelopeMapping, source: batchSource, institutionName, dateRange, statementFormat } = body
+  const {
+    transactions,
+    envelopeMapping,
+    source: batchSource,
+    institutionName,
+    dateRange,
+    statementFormat,
+    envelopeNameHashes = {},
+    envelopeSealedNames = {},
+  } = body
 
   if (!transactions || !Array.isArray(transactions) || transactions.length === 0) {
     return NextResponse.json({ error: "No transactions provided" }, { status: 400 })
@@ -128,8 +143,40 @@ export async function POST(req: NextRequest) {
     where: { userId },
   })
   const envelopeByName: Record<string, string> = {}
+  const envelopeByHash = new Map<string, string>()
   for (const e of userEnvelopes) {
-    envelopeByName[e.name.toLowerCase()] = e.id
+    if (e.nameHash) envelopeByHash.set(e.nameHash, e.id)
+    if (!looksLikeAsymmetricCiphertext(e.name)) {
+      envelopeByName[e.name.toLowerCase()] = e.id
+    }
+  }
+
+  const resolveEnvelopeId = (csvName: string): string | undefined => {
+    const lower = csvName.toLowerCase()
+    const hash = envelopeNameHashes[lower]
+    if (hash && envelopeByHash.has(hash)) return envelopeByHash.get(hash)
+    return envelopeByName[lower]
+  }
+
+  const createImportEnvelope = async (csvName: string): Promise<string> => {
+    const lower = csvName.toLowerCase()
+    const label = await resolveEnvelopeLabelCreateFields(userId, {
+      plaintextName: csvName,
+      sealedName: envelopeSealedNames[lower],
+      nameHash: envelopeNameHashes[lower],
+    })
+    const newEnv = await prisma.envelope.create({
+      data: {
+        userId,
+        name: label.name,
+        nameHash: label.nameHash,
+        monthlyAllotment: 0,
+        color: ENVELOPE_COLORS[envelopeCount % ENVELOPE_COLORS.length],
+        icon: suggestIcon(csvName),
+      },
+    })
+    envelopeByHash.set(label.nameHash, newEnv.id)
+    return newEnv.id
   }
   const userEnvelopeIds = new Set(userEnvelopes.map(e => e.id))
 
@@ -146,21 +193,12 @@ export async function POST(req: NextRequest) {
     } else if (target.startsWith(CSV_PREFIX)) {
       // Deferred to second pass
     } else if (target === NEW_ENVELOPE) {
-      const existing = envelopeByName[csvName.toLowerCase()]
+      const existing = resolveEnvelopeId(csvName)
       if (existing) {
         resolvedMapping[csvName.toLowerCase()] = existing
       } else {
-        const newEnv = await prisma.envelope.create({
-          data: {
-            userId,
-            name: csvName,
-            monthlyAllotment: 0,
-            color: ENVELOPE_COLORS[envelopeCount % ENVELOPE_COLORS.length],
-            icon: suggestIcon(csvName),
-          },
-        })
-        resolvedMapping[csvName.toLowerCase()] = newEnv.id
-        envelopeByName[csvName.toLowerCase()] = newEnv.id
+        const newId = await createImportEnvelope(csvName)
+        resolvedMapping[csvName.toLowerCase()] = newId
         envelopeCount++
         newEnvelopes.push(csvName)
       }
@@ -242,21 +280,11 @@ export async function POST(req: NextRequest) {
       txn.envelopeId && userEnvelopeIds.has(txn.envelopeId) ? txn.envelopeId : undefined
 
     if (!envelopeId) {
-      envelopeId = resolvedMapping[lowerName] ?? envelopeByName[lowerName]
+      envelopeId = resolvedMapping[lowerName] ?? resolveEnvelopeId(txn.envelopeName)
     }
 
     if (!envelopeId) {
-      const newEnv = await prisma.envelope.create({
-        data: {
-          userId,
-          name: txn.envelopeName,
-          monthlyAllotment: 0,
-          color: ENVELOPE_COLORS[envelopeCount % ENVELOPE_COLORS.length],
-          icon: suggestIcon(txn.envelopeName),
-        },
-      })
-      envelopeId = newEnv.id
-      envelopeByName[lowerName] = envelopeId
+      envelopeId = await createImportEnvelope(txn.envelopeName)
       envelopeCount++
       newEnvelopes.push(txn.envelopeName)
     }

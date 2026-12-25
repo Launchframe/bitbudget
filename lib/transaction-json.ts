@@ -1,4 +1,5 @@
 import { transactionDateFromDb } from "@/lib/transaction-dates"
+import { looksLikeAsymmetricCiphertext } from "@/lib/crypto"
 
 export function parseTagsJson(raw: string): string[] {
   try {
@@ -34,7 +35,8 @@ export function jsonTxnRow(t: {
     amount: t.amount,
     type: t.type,
     envelopeId: t.envelopeId,
-    tags: parseTagsJson(t.tags),
+    tags: looksLikeAsymmetricCiphertext(t.tags) ? [] : parseTagsJson(t.tags),
+    ...(looksLikeAsymmetricCiphertext(t.tags) ? { tagsCiphertext: t.tags } : {}),
     notes: t.notes ?? null,
     satsAmount: t.satsAmount ?? null,
     recurringId: t.recurringId ?? null,

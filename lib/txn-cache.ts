@@ -9,6 +9,7 @@ import { ENCRYPTED_DISPLAY } from "@/lib/encrypted-display"
 import { compareTransactionsDesc, type Transaction, type TransactionSource } from "@/lib/data"
 import { hydrateTransactionFromApi } from "@/lib/transaction-api-client"
 import { isEncryptedSplitRow } from "@/lib/transaction-record-crypto"
+import { parseEncryptedTagsJson } from "@/lib/client-sensitive-field"
 
 export { ENCRYPTED_DISPLAY } from "@/lib/encrypted-display"
 
@@ -58,6 +59,8 @@ export type ApiTransactionRow = {
   type: Transaction["type"]
   envelopeId: string
   tags: string[]
+  /** Present when `tags` in Postgres holds sealed JSON instead of a plaintext array. */
+  tagsCiphertext?: string
   notes: string | null
   satsAmount: number | null
   recurringId: string | null
@@ -498,8 +501,17 @@ function decryptSensitiveFields(
   return { payee, notes, amount: row.amount, date: row.date, isDecrypted: true }
 }
 
+function resolveTags(row: ApiTransactionRow, secretKey: Uint8Array | null, locked: boolean): string[] {
+  if (row.tagsCiphertext) {
+    if (locked || !secretKey) return []
+    return parseEncryptedTagsJson(row.tagsCiphertext, secretKey)
+  }
+  return row.tags
+}
+
 export function decryptSingleCachedRow(row: ApiTransactionRow, secretKey: Uint8Array): CachedTransaction {
   const { payee, notes, amount, date, isDecrypted } = decryptSensitiveFields(row, secretKey)
+  const tags = resolveTags(row, secretKey, false)
   return {
     id: row.id,
     date,
@@ -507,7 +519,7 @@ export function decryptSingleCachedRow(row: ApiTransactionRow, secretKey: Uint8A
     amount,
     type: row.type,
     envelopeId: row.envelopeId,
-    tags: row.tags,
+    tags,
     notes,
     satsAmount: row.satsAmount,
     recurringId: row.recurringId,

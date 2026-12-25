@@ -1,6 +1,8 @@
 import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/db"
 import { RESERVED_SAVINGS_ENVELOPE_NAME, SYSTEM_ENVELOPE_ROLE_SAVINGS } from "@/lib/constants"
+import { hashStoredLabelKey } from "@/lib/client-sensitive-field"
+import { encryptFieldForUser } from "@/lib/server-encrypt"
 
 type SavingsEnvelopeDb = Pick<typeof prisma, "envelope">
 
@@ -16,15 +18,32 @@ export async function savingsEnvelopeForUserDb(
   return row
 }
 
+async function savingsEnvelopeNameFields(
+  userId: string,
+): Promise<{ name: string; nameHash: string }> {
+  const pubRow = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { publicKey: true },
+  })
+  const pub = pubRow?.publicKey ?? null
+  const legacyHash = hashStoredLabelKey(RESERVED_SAVINGS_ENVELOPE_NAME, pub)
+  const enc =
+    encryptFieldForUser(RESERVED_SAVINGS_ENVELOPE_NAME, pub) ?? RESERVED_SAVINGS_ENVELOPE_NAME
+  return { name: enc, nameHash: legacyHash }
+}
+
 async function promoteEnvelopeToSystemSavings(
   db: SavingsEnvelopeDb,
   envelopeId: string,
+  userId: string,
 ): Promise<{ id: string }> {
+  const { name, nameHash } = await savingsEnvelopeNameFields(userId)
   return db.envelope.update({
     where: { id: envelopeId },
     data: {
       archived: false,
-      name: RESERVED_SAVINGS_ENVELOPE_NAME,
+      name,
+      nameHash,
       monthlyAllotment: 0,
       systemRole: SYSTEM_ENVELOPE_ROLE_SAVINGS,
     },
@@ -52,7 +71,7 @@ export async function ensureSystemSavingsEnvelope(
     select: { id: true },
   })
   if (canonicalNamed) {
-    return promoteEnvelopeToSystemSavings(db, canonicalNamed.id)
+    return promoteEnvelopeToSystemSavings(db, canonicalNamed.id, userId)
   }
 
   const legacyNamed = await db.envelope.findFirst({
@@ -64,7 +83,7 @@ export async function ensureSystemSavingsEnvelope(
   })
   if (legacyNamed) {
     try {
-      return await promoteEnvelopeToSystemSavings(db, legacyNamed.id)
+      return await promoteEnvelopeToSystemSavings(db, legacyNamed.id, userId)
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
         const promoted = await savingsEnvelopeForUserDb(db, userId)
@@ -73,17 +92,19 @@ export async function ensureSystemSavingsEnvelope(
           where: { userId, name: RESERVED_SAVINGS_ENVELOPE_NAME },
           select: { id: true },
         })
-        if (fallback) return promoteEnvelopeToSystemSavings(db, fallback.id)
+        if (fallback) return promoteEnvelopeToSystemSavings(db, fallback.id, userId)
       }
       throw e
     }
   }
 
   try {
+    const { name, nameHash } = await savingsEnvelopeNameFields(userId)
     return await db.envelope.create({
       data: {
         userId,
-        name: RESERVED_SAVINGS_ENVELOPE_NAME,
+        name,
+        nameHash,
         monthlyAllotment: 0,
         systemRole: SYSTEM_ENVELOPE_ROLE_SAVINGS,
         color: "#22C55E",
@@ -98,7 +119,7 @@ export async function ensureSystemSavingsEnvelope(
         where: { userId, name: RESERVED_SAVINGS_ENVELOPE_NAME },
         select: { id: true },
       })
-      if (canonical) return promoteEnvelopeToSystemSavings(db, canonical.id)
+      if (canonical) return promoteEnvelopeToSystemSavings(db, canonical.id, userId)
       const again = await db.envelope.findFirst({
         where: {
           userId,
@@ -108,7 +129,7 @@ export async function ensureSystemSavingsEnvelope(
       })
       if (again) {
         try {
-          return await promoteEnvelopeToSystemSavings(db, again.id)
+          return await promoteEnvelopeToSystemSavings(db, again.id, userId)
         } catch (retryErr) {
           if (
             retryErr instanceof Prisma.PrismaClientKnownRequestError &&
@@ -120,7 +141,7 @@ export async function ensureSystemSavingsEnvelope(
               where: { userId, name: RESERVED_SAVINGS_ENVELOPE_NAME },
               select: { id: true },
             })
-            if (retryCanonical) return promoteEnvelopeToSystemSavings(db, retryCanonical.id)
+            if (retryCanonical) return promoteEnvelopeToSystemSavings(db, retryCanonical.id, userId)
           }
           throw retryErr
         }

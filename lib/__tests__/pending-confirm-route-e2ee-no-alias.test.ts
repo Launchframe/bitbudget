@@ -1,11 +1,11 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const recordPayeeAliasAndMapping = vi.fn()
+const recordPayeeMappingByHashes = vi.fn()
 const confirmEncrypted = vi.fn()
 
 vi.mock("@/lib/envelope-matcher", () => ({
-  recordPayeeAliasAndMapping: (...args: unknown[]) => recordPayeeAliasAndMapping(...args),
+  recordPayeeMappingByHashes: (...args: unknown[]) => recordPayeeMappingByHashes(...args),
 }))
 vi.mock("@/lib/auth", () => ({
   auth: vi.fn(async () => ({ user: { id: "u1" } })),
@@ -37,7 +37,7 @@ describe("POST /api/pending-transactions/confirm full_e2ee", () => {
     })
   })
 
-  it("does not write plaintext payee aliases", async () => {
+  it("rejects plaintext payee alias fields and does not record mappings", async () => {
     const res = await POST(
       new Request("http://localhost/api/pending-transactions/confirm", {
         method: "POST",
@@ -51,7 +51,25 @@ describe("POST /api/pending-transactions/confirm full_e2ee", () => {
         }),
       }) as never,
     )
+    expect(res.status).toBe(400)
+    expect(confirmEncrypted).not.toHaveBeenCalled()
+    expect(recordPayeeMappingByHashes).not.toHaveBeenCalled()
+  })
+
+  it("confirms encrypted pending without payee mapping side effects", async () => {
+    const res = await POST(
+      new Request("http://localhost/api/pending-transactions/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "p1",
+          encryptedPayload: "a".repeat(64),
+          encryptionVersion: 1,
+        }),
+      }) as never,
+    )
     expect(res.status).toBe(201)
-    expect(recordPayeeAliasAndMapping).not.toHaveBeenCalled()
+    expect(confirmEncrypted).toHaveBeenCalled()
+    expect(recordPayeeMappingByHashes).not.toHaveBeenCalled()
   })
 })

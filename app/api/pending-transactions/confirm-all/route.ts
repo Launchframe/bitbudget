@@ -7,7 +7,7 @@ import {
   confirmPendingTransactionAtomic,
   type EncryptedPendingConfirmBody,
 } from "@/lib/pending-transaction-confirm"
-import { recordPayeeAliasAndMapping } from "@/lib/envelope-matcher"
+import { recordPayeeMappingByHashes } from "@/lib/envelope-matcher"
 import { userUsesFullE2eeTransactions } from "@/lib/privacy-tier"
 
 export async function POST(req: NextRequest) {
@@ -16,12 +16,18 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
 
-  let payeePlainById: Record<string, string> = {}
+  let payeeMappingHashesById: Record<string, string[]> = {}
   let encryptedConfirmations: EncryptedPendingConfirmBody[] = []
   try {
     const body = await req.json()
-    if (body?.payeePlainById && typeof body.payeePlainById === "object") {
-      payeePlainById = body.payeePlainById as Record<string, string>
+    if (body?.payeePlainById !== undefined) {
+      return NextResponse.json(
+        { error: "payeePlainById is no longer accepted; send payeeMappingHashesById instead" },
+        { status: 400 },
+      )
+    }
+    if (body?.payeeMappingHashesById && typeof body.payeeMappingHashesById === "object") {
+      payeeMappingHashesById = body.payeeMappingHashesById as Record<string, string[]>
     }
     if (Array.isArray(body?.encryptedConfirmations)) {
       encryptedConfirmations = body.encryptedConfirmations as EncryptedPendingConfirmBody[]
@@ -53,10 +59,6 @@ export async function POST(req: NextRequest) {
         item,
       )
       if (!transaction) continue
-      const plain = payeePlainById[pendingId]?.trim()
-      if (plain) {
-        /* envelope id is inside ciphertext; alias mapping skipped without client envelope map */
-      }
       confirmed++
     }
     return NextResponse.json({ confirmed })
@@ -89,9 +91,9 @@ export async function POST(req: NextRequest) {
     )
     if (!transaction) continue
 
-    const plain = payeePlainById[pending.id]?.trim()
-    if (plain) {
-      await recordPayeeAliasAndMapping(session.user.id, plain, plain, envelopeId)
+    const hashes = payeeMappingHashesById[pending.id]
+    if (Array.isArray(hashes) && hashes.length > 0) {
+      await recordPayeeMappingByHashes(session.user.id, hashes, envelopeId)
     }
     confirmed++
   }

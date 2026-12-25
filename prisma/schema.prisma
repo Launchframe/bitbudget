@@ -250,6 +250,8 @@ model Envelope {
   id                 String   @id @default(cuid())
   userId             String
   name               String
+  /// HMAC digest of trimmed envelope name (see hashStoredLabelKey) for uniqueness without server plaintext.
+  nameHash           String?
   monthlyAllotment   Float    @default(0)
   color              String   @default("#F7931A")
   icon               String?
@@ -272,7 +274,7 @@ model Envelope {
   payeeMappings         PayeeEnvelopeMapping[]
   runwayJournalEntries  RunwayJournalEntry[]
 
-  @@unique([userId, name])
+  @@unique([userId, nameHash])
   @@index([userId])
 }
 
@@ -439,13 +441,14 @@ model RecurringTransaction {
 }
 
 model Tag {
-  id     String @id @default(cuid())
-  userId String
-  name   String
+  id       String @id @default(cuid())
+  userId   String
+  name     String
+  nameHash String?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, name])
+  @@unique([userId, nameHash])
   @@index([userId])
 }
 
@@ -633,12 +636,14 @@ model PayeeDisplayAlias {
   userId           String
   sourceNormalized String
   canonicalPayee   String
+  /// HMAC of normalizePayeeKey(plaintext source) for uniqueness without server-side source text.
+  sourceHash       String?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, sourceNormalized])
+  @@unique([userId, sourceHash])
   @@index([userId, updatedAt])
 }
 

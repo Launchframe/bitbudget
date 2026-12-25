@@ -5,6 +5,12 @@ import { prisma } from "@/lib/db"
 import { isReservedSavingsEnvelopeName, SYSTEM_ENVELOPE_ROLE_SAVINGS, SWEEP_POLICY_CAPPED, SWEEP_POLICY_CARRY_FORWARD, SWEEP_POLICY_RESET } from "@/lib/constants"
 import { validateDecimal4_2Positive } from "@/lib/decimal-validation"
 import { envelopeDeletePurgeCutoff } from "@/lib/envelope-delete"
+import {
+  assertClientEncryptedString,
+  hashStoredLabelKey,
+} from "@/lib/client-sensitive-field"
+import { loadUserClientEncryptionMeta } from "@/lib/user-client-encryption"
+import { assertSealedFieldLength } from "@/lib/sealed-field-limits"
 
 const ALLOWED_SWEEP_POLICIES = new Set([
   SWEEP_POLICY_RESET,
@@ -45,6 +51,7 @@ export async function GET(req: NextRequest) {
       envelopes.map(e => ({
         id: e.id,
         name: e.name,
+        nameHash: e.nameHash,
         monthlyAllotment: e.monthlyAllotment,
         color: e.color,
         icon: e.icon,
@@ -73,6 +80,7 @@ export async function GET(req: NextRequest) {
     envelopes.map(e => ({
       id: e.id,
       name: e.name,
+      nameHash: e.nameHash,
       monthlyAllotment: e.monthlyAllotment,
       color: e.color,
       icon: e.icon,
@@ -94,12 +102,13 @@ export async function POST(req: NextRequest) {
   }
 
   let name: unknown
+  let nameHash: unknown
   let monthlyAllotment: unknown
   let color: unknown
   let icon: unknown
 
   try {
-    ;({ name, monthlyAllotment, color, icon } = await req.json())
+    ;({ name, nameHash, monthlyAllotment, color, icon } = await req.json())
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 })
   }
@@ -108,8 +117,29 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Name is required" }, { status: 400 })
   }
   const trimmedName = name.trim()
+  const { requiresEncryption, publicKeyHex } = await loadUserClientEncryptionMeta(session.user.id)
+  try {
+    assertSealedFieldLength(trimmedName, "name")
+    assertClientEncryptedString(trimmedName, {
+      userHasEncryption: requiresEncryption,
+      field: "name",
+    })
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "Encryption required"
+    return NextResponse.json({ error: msg }, { status: 400 })
+  }
 
-  if (isReservedSavingsEnvelopeName(trimmedName)) {
+  const resolvedNameHash =
+    typeof nameHash === "string" && nameHash.trim()
+      ? nameHash.trim()
+      : !requiresEncryption
+        ? hashStoredLabelKey(trimmedName, publicKeyHex)
+        : ""
+  if (!resolvedNameHash) {
+    return NextResponse.json({ error: "nameHash is required" }, { status: 400 })
+  }
+
+  if (!requiresEncryption && isReservedSavingsEnvelopeName(trimmedName)) {
     return NextResponse.json(
       { error: `"${trimmedName}" is reserved for the system Savings envelope.` },
       { status: 400 },
@@ -150,6 +180,7 @@ export async function POST(req: NextRequest) {
       data: {
         userId: session.user.id,
         name: trimmedName,
+        nameHash: resolvedNameHash,
         monthlyAllotment: allotment,
         color: envelopeColor,
         icon: envelopeIcon,
@@ -189,6 +220,7 @@ export async function PUT(req: NextRequest) {
 
   let id
   let name
+  let nameHash
   let monthlyAllotment
   let color
   let icon
@@ -202,6 +234,7 @@ export async function PUT(req: NextRequest) {
     ;({
       id,
       name,
+      nameHash,
       monthlyAllotment,
       color,
       icon,
@@ -231,6 +264,8 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ error: "Envelope not found" }, { status: 404 })
   }
 
+  const { requiresEncryption, publicKeyHex } = await loadUserClientEncryptionMeta(session.user.id)
+  let resolvedPutNameHash: string | undefined
   if (name !== undefined) {
     if (typeof name !== "string") {
       return NextResponse.json({ error: "Name must be a string" }, { status: 400 })
@@ -241,11 +276,29 @@ export async function PUT(req: NextRequest) {
         { status: 403 },
       )
     }
-    if (isReservedSavingsEnvelopeName(name)) {
+    try {
+      assertClientEncryptedString(name.trim(), {
+        userHasEncryption: requiresEncryption,
+        field: "name",
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Encryption required"
+      return NextResponse.json({ error: msg }, { status: 400 })
+    }
+    if (!requiresEncryption && isReservedSavingsEnvelopeName(name)) {
       return NextResponse.json(
         { error: `"${name.trim()}" is reserved for the system Savings envelope.` },
         { status: 400 },
       )
+    }
+    resolvedPutNameHash =
+      typeof nameHash === "string" && nameHash.trim()
+        ? nameHash.trim()
+        : !requiresEncryption
+          ? hashStoredLabelKey(name.trim(), publicKeyHex)
+          : undefined
+    if (requiresEncryption && !resolvedPutNameHash) {
+      return NextResponse.json({ error: "nameHash is required when renaming" }, { status: 400 })
     }
   }
 
@@ -331,7 +384,9 @@ export async function PUT(req: NextRequest) {
     updated = await prisma.envelope.update({
       where: { id: envelopeId },
       data: {
-        ...(existing.systemRole !== SYSTEM_ENVELOPE_ROLE_SAVINGS && name !== undefined ? { name: name.trim() } : {}),
+        ...(existing.systemRole !== SYSTEM_ENVELOPE_ROLE_SAVINGS && name !== undefined
+          ? { name: name.trim(), ...(resolvedPutNameHash ? { nameHash: resolvedPutNameHash } : {}) }
+          : {}),
         ...(normalizedAllotment !== undefined ? { monthlyAllotment: normalizedAllotment } : {}),
         ...(color !== undefined ? { color } : {}),
         ...(icon !== undefined ? { icon } : {}),

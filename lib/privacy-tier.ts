@@ -29,11 +29,11 @@ export const PRIVACY_TIER_LABELS: Record<
   [PRIVACY_TIER_STANDARD]: {
     title: "Standard",
     summary:
-      "Payees and notes are encrypted on your device. Amounts, dates, and envelope assignments remain server-readable so reports, reminders, and recurring automation can run on our servers.",
+      "All names (payees, envelopes, tags, aliases, shortcuts), notes, and financial plans are encrypted on your device. Amounts and dates stay server-readable so reports, reminders, and recurring automation can run on our servers.",
   },
   [PRIVACY_TIER_FULL_E2EE]: {
     title: "Full end-to-end encryption",
     summary:
-      "Transaction payees, notes, amounts, and dates are encrypted on your device before sync. The server stores only ciphertext and envelope links. Monthly balances, filtering, and Plaid import review happen on your device. Server reminders and date-based cron jobs are disabled for transaction activity.",
+      "Names, notes, amounts, and dates are encrypted on your device before sync. Plaid bank sync processes transactions in transit only and never stores Plaid cleartext on disk. Monthly balances and import review happen on your device.",
   },
 }

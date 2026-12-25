@@ -2,6 +2,11 @@ import type { Metadata } from "next"
 import Link from "next/link"
 import { Database, LockKeyhole, Mail, ShieldCheck } from "lucide-react"
 import { BitbudgetLogo } from "@/components/bitbudget-logo"
+import {
+  PRIVACY_ENCRYPTED_AT_REST,
+  PRIVACY_POLICY_INTRO,
+  PRIVACY_POLICY_LAST_UPDATED,
+} from "@/lib/privacy-policy-content"
 
 export const metadata: Metadata = {
   title: "Privacy Policy | BitBudget",
@@ -9,13 +14,7 @@ export const metadata: Metadata = {
     "Learn what BitBudget encrypts, what service data we store, and how we use contact information to provide and improve the service.",
 }
 
-const encryptedItems = [
-  "Transaction payee names and transaction notes are encrypted before storage.",
-  "Recurring transaction payee names and notes are encrypted before storage.",
-  "Backend-created transaction payee names and notes from connected services are encrypted with your public key so only your client can decrypt them.",
-  "Financial Runway journal entries, plan details, bitcoin-backed loans, and pending bitcoin sales are encrypted in your browser before they are saved.",
-  "Your privacy key is stored on our servers only as a wrapped encrypted blob. For password or PIN users, the wrapping key is derived client-side. For Nostr users, browser extension encryption is used where available.",
-]
+const encryptedItems = [...PRIVACY_ENCRYPTED_AT_REST]
 
 const browserStorageItems = [
   "sessionStorage holds short-lived onboarding progress, sign-in handoff flags, and form drafts.",
@@ -25,9 +24,9 @@ const browserStorageItems = [
 ]
 
 const serviceDataItems = [
-  "Account identity data such as email address, Nostr public key, OAuth provider identifiers, profile name, and profile image.",
-  "Budget structure and settings such as monthly income, pay cadence, envelope names, envelope colors, icons, tags, archive state, display preferences, subscription tier, onboarding state, and reminder settings.",
-  "Transaction metadata such as amount, date, type, envelope assignment, tags, source, created and updated timestamps, recurring rule cadence, and optional Bitcoin/sats opportunity-cost fields when enabled.",
+  "Account identity data such as email address, Nostr public key, OAuth provider identifiers, profile display name, and profile image.",
+  "Budget structure and settings (non-name fields) such as monthly income, pay cadence, envelope colors, icons, archive state, display preferences, subscription tier, onboarding state, and reminder settings. Envelope and tag names are encrypted on your device.",
+  "Transaction metadata (standard tier) such as amount, date, type, envelope assignment, source, timestamps, recurring rule cadence, and optional Bitcoin/sats fields when enabled. Tag names on transactions are encrypted on your device.",
   "Integration data needed to operate optional features, including Plaid item/account metadata and access tokens, connected email account tokens, receipt inbox tokens, push notification subscriptions, and imported transaction IDs used for deduplication.",
   "Operational records such as sessions, email sign-in codes, referral records, survey responses, admin audit logs, and cached BTC price data.",
 ]
@@ -62,14 +61,12 @@ export default function PrivacyPolicyPage() {
         </div>
 
         <div className="max-w-3xl">
-          <p className="mb-4 text-sm text-muted-foreground">Last updated: April 27, 2026</p>
+          <p className="mb-4 text-sm text-muted-foreground">Last updated: {PRIVACY_POLICY_LAST_UPDATED}</p>
           <h1 className="mb-6 text-4xl font-bold leading-tight tracking-tight md:text-6xl">
             BitBudget Privacy Policy
           </h1>
           <p className="text-lg leading-relaxed text-muted-foreground md:text-xl">
-            BitBudget is built so your most sensitive budgeting details stay yours. This policy explains what
-            we encrypt before storage, what service data we still need to store, and how we use information to
-            provide and improve BitBudget.
+            {PRIVACY_POLICY_INTRO}
           </p>
         </div>
 

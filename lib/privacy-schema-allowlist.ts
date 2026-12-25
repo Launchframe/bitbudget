@@ -20,6 +20,10 @@ export const CLIENT_ENCRYPTED_FIELDS = new Set<string>([
   "PayeeDisplayAlias.canonicalPayee",
   "TransactionShortcut.payee",
   "TransactionShortcut.label",
+  "Envelope.name",
+  "Tag.name",
+  "Transaction.tags",
+  "RecurringTransaction.tags",
   "User.encryptedPrivacyKey",
   "PendingStatementBatch.institutionName",
   "ShoppingGroup.encryptedMetadata",
@@ -47,6 +51,11 @@ export const PLAINTEXT_SENSITIVE_ALLOWLIST: ReadonlyArray<{
   {
     model: "PendingTransaction",
     field: "notes",
+    policySnippet: "pending transaction",
+  },
+  {
+    model: "PendingTransaction",
+    field: "tags",
     policySnippet: "pending transaction",
   },
   {
@@ -114,6 +123,16 @@ export const PLAINTEXT_SENSITIVE_ALLOWLIST: ReadonlyArray<{
     field: "endBalance",
     policySnippet: "savings goals",
   },
+  {
+    model: "User",
+    field: "name",
+    policySnippet: "display name",
+  },
+  {
+    model: "CronRun",
+    field: "name",
+    policySnippet: "cron job names",
+  },
 ]
 
 /**
@@ -124,6 +143,8 @@ export const SENSITIVE_FIELD_NAME_PATTERNS: ReadonlyArray<RegExp> = [
   /^payee$/i,
   /^notes$/i,
   /^label$/i,
+  /^name$/i,
+  /^tags$/i,
   /^rawInput$/i,
   /^samplePayee$/i,
   /^accountName$/i,
@@ -149,6 +170,8 @@ export const SENSITIVE_FIELD_NAME_PATTERNS: ReadonlyArray<RegExp> = [
 ]
 
 export const EXCLUDED_FIELD_NAMES = new Set([
+  "nameHash",
+  "sourceHash",
   "payeeHash",
   "encryptedBody",
   "encryptedMetadata",

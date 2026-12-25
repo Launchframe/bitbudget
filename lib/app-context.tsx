@@ -42,6 +42,15 @@ import {
   uint8ToHex,
 } from "@/lib/crypto"
 import { ENCRYPTED_DISPLAY } from "@/lib/encrypted-display"
+import {
+  applyPlaintextNameToSealedRow,
+  openSealedString,
+  sealTagsForStorage,
+} from "@/lib/client-sensitive-field"
+import { storedLabelHashForWrite } from "@/lib/client-lookup-label"
+import { sealForStorage } from "@/lib/seal-for-storage"
+import { collectPayeeMappingHashesClient } from "@/lib/payee-digest-client"
+import type { ImportEnvelopeCrypto } from "@/lib/import-envelope-maps"
 import { makeDedupeKeyComputer, type DedupeKeyComputer } from "@/lib/import-dedupe-key"
 import { requestBulkDeleteTransactions } from "@/lib/bulk-delete-client"
 import {
@@ -292,6 +301,8 @@ interface AppContextValue {
    * or null if the session is locked. Create one per import and reuse across chunks.
    */
   makeImportDedupeKeyComputer: () => DedupeKeyComputer | null
+  /** Material for sealing envelope names during CSV/statement import (null when locked). */
+  makeImportEnvelopeCrypto: () => ImportEnvelopeCrypto | null
   logout: () => void
   isAdmin: boolean
   /** Stored billing tier (Stripe). */
@@ -413,6 +424,21 @@ function decryptStandardPendingRecord(
   return { ...t, payee, notes }
 }
 
+function decryptNamedRows<T extends { name: string }>(
+  rows: T[],
+  secretKey: Uint8Array | null,
+  locked: boolean,
+): T[] {
+  return rows.map((row) => ({
+    ...row,
+    name: openSealedString(row.name, secretKey, locked),
+  }))
+}
+
+function privacyWriteBlocked(publicKey: Uint8Array | null, accountUsesEncryption: boolean): boolean {
+  return accountUsesEncryption && !publicKey
+}
+
 function decryptRecurringRules(
   rules: RecurringTransaction[],
   secretKey: Uint8Array | null,
@@ -525,6 +551,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const publicKeyRef = useRef<Uint8Array | null>(null)
   /** True while user has wrapped privacy key but has not unlocked this session (avoid showing encrypted pending as gibberish). */
   const pendingLockedRef = useRef(false)
+  const accountUsesEncryptionRef = useRef(false)
   const currentUserIdRef = useRef<string | null>(null)
   /** Every N refreshes, fetch all transactions so server-side deletes reconcile (delta has no tombstones). */
   const txnSyncSeqRef = useRef(0)
@@ -557,6 +584,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       currentUserIdRef.current = data.userId
       setCurrentUserId(data.userId)
 
+      accountUsesEncryptionRef.current = Boolean(data.encryptedPrivacyKey?.trim())
       if (!data.encryptedPrivacyKey) {
         pendingLockedRef.current = false
         setEncryption({ ready: true, needsPinUnlock: false, encryptedPrivacyKey: null, privacyKeySalt: null })
@@ -685,11 +713,14 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
       }
       if (!tagsRes.ok) throw new Error("Failed to fetch tags")
 
-      const [envelopes, settings] = await Promise.all([
-        envRes.json(),
+      const [envelopesRaw, settings] = await Promise.all([
+        envRes.json() as Promise<Envelope[]>,
         settingsRes.json(),
       ])
-      const tags = await tagsRes.json() as Tag[]
+      const tagsRaw = await tagsRes.json() as Tag[]
+      const locked = pendingLockedRef.current && !privacyKeyRef.current
+      const envelopes = decryptNamedRows(envelopesRaw, privacyKeyRef.current, locked)
+      const tags = decryptNamedRows(tagsRaw, privacyKeyRef.current, locked)
 
       setUserRole(settings.role ?? null)
       const createdRaw = (settings as { createdAt?: unknown }).createdAt
@@ -1116,6 +1147,14 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
       transactions: [{ ...txn, id: optimisticId }, ...prev.transactions],
     }))
 
+    if (privacyWriteBlocked(publicKeyRef.current, accountUsesEncryptionRef.current)) {
+      setState(prev => ({
+        ...prev,
+        transactions: prev.transactions.filter(t => t.id !== optimisticId),
+      }))
+      return null
+    }
+
     try {
       const fullE2ee = privacyTierRef.current === PRIVACY_TIER_FULL_E2EE
       let payload: Record<string, unknown>
@@ -1136,6 +1175,18 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
         if (publicKeyRef.current) {
           payload.payee = encryptFieldAsymmetric(txn.payee, publicKeyRef.current)
           if (txn.notes) payload.notes = encryptFieldAsymmetric(txn.notes, publicKeyRef.current)
+          if (txn.tags) {
+            payload.tags =
+              txn.tags.length > 0
+                ? sealTagsForStorage(txn.tags, publicKeyRef.current)
+                : []
+          }
+        } else if (accountUsesEncryptionRef.current) {
+          setState(prev => ({
+            ...prev,
+            transactions: prev.transactions.filter(t => t.id !== optimisticId),
+          }))
+          return null
         }
         if (txn.source) payload.source = txn.source
         if (typeof txn.satsAmount === "number") payload.satsAmount = txn.satsAmount
@@ -1206,11 +1257,24 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
         payload.id = id
       } else {
         payload = { id, ...updates }
+        if (privacyWriteBlocked(publicKeyRef.current, accountUsesEncryptionRef.current)) {
+          await refreshData()
+          return
+        }
         if (publicKeyRef.current) {
           if (typeof payload.payee === "string")
             payload.payee = encryptFieldAsymmetric(payload.payee as string, publicKeyRef.current)
           if (typeof payload.notes === "string")
             payload.notes = encryptFieldAsymmetric(payload.notes as string, publicKeyRef.current)
+          if (Array.isArray(updates.tags)) {
+            payload.tags =
+              updates.tags.length > 0
+                ? sealTagsForStorage(updates.tags, publicKeyRef.current)
+                : []
+          }
+        } else if (accountUsesEncryptionRef.current) {
+          await refreshData()
+          return
         }
       }
 
@@ -1317,17 +1381,38 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
     }))
 
     try {
+      if (privacyWriteBlocked(publicKeyRef.current, accountUsesEncryptionRef.current)) {
+        setState(prev => ({
+          ...prev,
+          envelopes: prev.envelopes.filter(e => e.id !== optimisticId),
+        }))
+        return
+      }
+      let body: Record<string, unknown> = { ...envelope }
+      if (publicKeyRef.current) {
+        const pubHex = uint8ToHex(publicKeyRef.current)
+        const nameHash = await storedLabelHashForWrite(envelope.name, {
+          secretKey: privacyKeyRef.current,
+          publicKeyHex: pubHex,
+        })
+        body = {
+          ...body,
+          name: encryptFieldAsymmetric(envelope.name, publicKeyRef.current),
+          nameHash,
+        }
+      }
       const res = await fetch("/api/envelopes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(envelope),
+        body: JSON.stringify(body),
       })
       if (res.ok) {
-        const created = await res.json()
+        const created = await res.json() as Envelope
+        const display = applyPlaintextNameToSealedRow(created, envelope.name)
         setState(prev => ({
           ...prev,
           envelopes: prev.envelopes.map(e =>
-            e.id === optimisticId ? created : e,
+            e.id === optimisticId ? display : e,
           ),
         }))
       }
@@ -1346,10 +1431,24 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
     }))
 
     try {
+      if (privacyWriteBlocked(publicKeyRef.current, accountUsesEncryptionRef.current)) {
+        await refreshData()
+        return
+      }
+      const namePatch =
+        updates.name && publicKeyRef.current
+          ? {
+              name: encryptFieldAsymmetric(updates.name, publicKeyRef.current),
+              nameHash: await storedLabelHashForWrite(updates.name, {
+                secretKey: privacyKeyRef.current,
+                publicKeyHex: uint8ToHex(publicKeyRef.current),
+              }),
+            }
+          : {}
       await fetch("/api/envelopes", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, ...updates }),
+        body: JSON.stringify({ id, ...updates, ...namePatch }),
       })
     } catch {
       refreshData()
@@ -1609,13 +1708,29 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
     }))
 
     try {
+      if (privacyWriteBlocked(publicKeyRef.current, accountUsesEncryptionRef.current)) {
+        await refreshData()
+        return
+      }
+      let body: Record<string, unknown> = { name: trimmed }
+      if (publicKeyRef.current) {
+        const pubHex = uint8ToHex(publicKeyRef.current)
+        const nameHash = await storedLabelHashForWrite(trimmed, {
+          secretKey: privacyKeyRef.current,
+          publicKeyHex: pubHex,
+        })
+        body = {
+          name: encryptFieldAsymmetric(trimmed, publicKeyRef.current),
+          nameHash,
+        }
+      }
       const res = await fetch("/api/tags", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: trimmed }),
+        body: JSON.stringify(body),
       })
       if (res.ok) {
-        const created = await res.json() as Tag
+        const created = applyPlaintextNameToSealedRow(await res.json() as Tag, trimmed)
         setState(prev => ({
           ...prev,
           tags: prev.tags.map(t => (t.id === optimisticId ? created : t)),
@@ -1648,8 +1763,10 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
   }, [])
 
   const encryptForStorage = useCallback(async (plaintext: string): Promise<string> => {
-    if (!publicKeyRef.current || !plaintext) return plaintext
-    return encryptFieldAsymmetric(plaintext, publicKeyRef.current)
+    return sealForStorage(plaintext, {
+      accountUsesEncryption: accountUsesEncryptionRef.current,
+      publicKey: publicKeyRef.current,
+    })
   }, [])
 
   const getPrivacySecretKey = useCallback(() => privacyKeyRef.current, [])
@@ -1662,6 +1779,22 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
       return makeDedupeKeyComputer(uint8ToHex(key))
     } catch {
       return null
+    }
+  }, [])
+
+  const makeImportEnvelopeCrypto = useCallback((): ImportEnvelopeCrypto | null => {
+    const secretKey = privacyKeyRef.current
+    const publicKey = publicKeyRef.current
+    if (!secretKey || !publicKey) return null
+    if (!accountUsesEncryptionRef.current) return null
+    const seedHex = uint8ToHex(secretKey)
+    return {
+      seedHex,
+      secretKey,
+      publicKeyHex: uint8ToHex(publicKey),
+      encryptName: (plaintext: string) =>
+        Promise.resolve(encryptFieldAsymmetric(plaintext, publicKey)),
+      accountUsesEncryption: true,
     }
   }, [])
 
@@ -1727,15 +1860,13 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
     updates?: { payee?: string; amount?: number; date?: string; notes?: string | null; tags?: string[] },
   ) => {
     const pt = pendingTransactions.find((p) => p.id === id)
-    const sourcePayeePlain = pt?.payee?.trim() || undefined
-    const payeePlain =
+    const canonicalPayee =
       (typeof updates?.payee === "string" ? updates.payee : pt?.payee)?.trim() || undefined
+    const sourcePayee = pt?.payee?.trim() || undefined
 
     const fullE2ee = privacyTierRef.current === PRIVACY_TIER_FULL_E2EE
     const effectiveEnvelopeId = envelopeId ?? pt?.suggestedEnvelopeId ?? null
-    const body: Record<string, unknown> = fullE2ee
-      ? { id, envelopeId: effectiveEnvelopeId }
-      : { id, envelopeId: effectiveEnvelopeId, payeePlain, sourcePayeePlain }
+    const body: Record<string, unknown> = { id, envelopeId: effectiveEnvelopeId }
 
     if (fullE2ee) {
       if (!pt || !effectiveEnvelopeId || !publicKeyRef.current || !privacyKeyRef.current) {
@@ -1754,14 +1885,27 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
         },
       )
       Object.assign(body, enc)
-    } else if (updates) {
+    } else {
+      const pubHex = publicKeyRef.current ? uint8ToHex(publicKeyRef.current) : null
+      if (pubHex && canonicalPayee) {
+        const hashes = await collectPayeeMappingHashesClient(
+          sourcePayee && sourcePayee !== canonicalPayee
+            ? [sourcePayee, canonicalPayee]
+            : [canonicalPayee],
+          pubHex,
+        )
+        if (hashes.length > 0) body.payeeMappingHashes = hashes
+      }
+      if (updates) {
       if (updates.amount !== undefined) body.amount = updates.amount
       if (updates.date !== undefined) body.date = updates.date
       if (updates.tags !== undefined) body.tags = updates.tags
       if (updates.payee !== undefined && publicKeyRef.current) {
         body.payee = encryptFieldAsymmetric(updates.payee.trim(), publicKeyRef.current)
-      } else if (updates.payee !== undefined) {
+      } else if (updates.payee !== undefined && !accountUsesEncryptionRef.current) {
         body.payee = updates.payee.trim()
+      } else if (updates.payee !== undefined && accountUsesEncryptionRef.current) {
+        return
       }
       if (updates.notes === null) {
         body.notes = null
@@ -1769,6 +1913,7 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
         body.notes = encryptFieldAsymmetric(updates.notes, publicKeyRef.current)
       } else if (typeof updates.notes === "string") {
         body.notes = updates.notes
+      }
       }
     }
 
@@ -1792,11 +1937,8 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
 
   const confirmAllPending = useCallback(async () => {
     const withSuggestion = pendingTransactions.filter((p) => p.suggestedEnvelopeId)
-    const payeePlainById = Object.fromEntries(
-      withSuggestion.map((p) => [p.id, p.payee]),
-    ) as Record<string, string>
     const fullE2ee = privacyTierRef.current === PRIVACY_TIER_FULL_E2EE
-    let requestBody: Record<string, unknown> = { payeePlainById }
+    let requestBody: Record<string, unknown>
     if (fullE2ee) {
       if (!publicKeyRef.current || !privacyKeyRef.current) return
       const encryptedConfirmations = withSuggestion.map((p) => ({
@@ -1808,6 +1950,17 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
         ),
       }))
       requestBody = { encryptedConfirmations }
+    } else {
+      const pubHex = publicKeyRef.current ? uint8ToHex(publicKeyRef.current) : null
+      const payeeMappingHashesById: Record<string, string[]> = {}
+      if (pubHex) {
+        for (const p of withSuggestion) {
+          const plain = p.payee?.trim()
+          if (!plain) continue
+          payeeMappingHashesById[p.id] = await collectPayeeMappingHashesClient([plain], pubHex)
+        }
+      }
+      requestBody = { payeeMappingHashesById }
     }
     const res = await fetch("/api/pending-transactions/confirm-all", {
       method: "POST",
@@ -1841,16 +1994,23 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
       if (updates.cadence !== undefined) body.cadence = updates.cadence
       if (updates.endDate !== undefined) body.endDate = updates.endDate
       if (updates.tags !== undefined) body.tags = updates.tags
+      if (privacyWriteBlocked(publicKeyRef.current, accountUsesEncryptionRef.current)) {
+        throw new Error("Unlock your privacy key to edit recurring rules")
+      }
       if (updates.payee !== undefined) {
         body.payee = publicKeyRef.current
           ? encryptFieldAsymmetric(updates.payee, publicKeyRef.current)
-          : updates.payee
+          : accountUsesEncryptionRef.current
+            ? undefined
+            : updates.payee
       }
       if (updates.notes !== undefined) {
         body.notes =
           updates.notes !== null && publicKeyRef.current
             ? encryptFieldAsymmetric(updates.notes, publicKeyRef.current)
-            : updates.notes
+            : accountUsesEncryptionRef.current
+              ? undefined
+              : updates.notes
       }
       const res = await fetch("/api/recurring", {
         method: "PUT",
@@ -1980,6 +2140,7 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
         getPrivacySecretKey,
         getPrivacyPublicKey,
         makeImportDedupeKeyComputer,
+        makeImportEnvelopeCrypto,
         logout,
         isAdmin: userRole === "admin",
         subscriptionTier,

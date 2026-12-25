@@ -26,6 +26,7 @@ import {
   validateTransactionEncryptedPayload,
 } from "@/lib/transaction-record-crypto"
 import { jsonEncryptedTxnRow, jsonTxnRow } from "@/lib/transaction-json"
+import { assertClientEncryptedString } from "@/lib/client-sensitive-field"
 
 const TXN_TYPES = new Set(["expense", "credit"])
 
@@ -105,9 +106,10 @@ export async function POST(req: NextRequest) {
 
   const privacyUser = await prisma.user.findUnique({
     where: { id: session.user.id },
-    select: { privacyTier: true, publicKey: true },
+    select: { privacyTier: true, publicKey: true, encryptedPrivacyKey: true },
   })
   const fullE2eeWrite = userUsesFullE2eeTransactions(privacyUser?.privacyTier)
+  const requiresFieldEncryption = Boolean(privacyUser?.encryptedPrivacyKey?.trim())
 
   const body = await req.json()
   const {
@@ -152,6 +154,21 @@ export async function POST(req: NextRequest) {
     if (typeof payee !== "string" || payee.trim().length === 0) {
       return NextResponse.json({ error: "Invalid payee" }, { status: 400 })
     }
+    try {
+      assertClientEncryptedString(payee.trim(), {
+        userHasEncryption: requiresFieldEncryption,
+        field: "payee",
+      })
+      if (typeof notes === "string" && notes.trim()) {
+        assertClientEncryptedString(notes, {
+          userHasEncryption: requiresFieldEncryption,
+          field: "notes",
+        })
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Encryption required"
+      return NextResponse.json({ error: msg }, { status: 400 })
+    }
     if (!TXN_TYPES.has(type)) {
       return NextResponse.json({ error: "type must be expense or credit" }, { status: 400 })
     }
@@ -160,9 +177,26 @@ export async function POST(req: NextRequest) {
   if (!fullE2eeWrite && (!Number.isFinite(amountNum) || amountNum <= 0)) {
     return NextResponse.json({ error: "Invalid amount" }, { status: 400 })
   }
+  let tagsStored: string = JSON.stringify([])
   if (tags !== undefined && tags !== null) {
-    if (!Array.isArray(tags) || !tags.every((x) => typeof x === "string")) {
-      return NextResponse.json({ error: "tags must be an array of strings" }, { status: 400 })
+    if (typeof tags === "string") {
+      try {
+        assertClientEncryptedString(tags, {
+          userHasEncryption: requiresFieldEncryption,
+          field: "tags",
+        })
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : "Encryption required"
+        return NextResponse.json({ error: msg }, { status: 400 })
+      }
+      tagsStored = tags
+    } else if (Array.isArray(tags) && tags.every((x) => typeof x === "string")) {
+      if (requiresFieldEncryption && tags.length > 0) {
+        return NextResponse.json({ error: "tags must be client-encrypted" }, { status: 400 })
+      }
+      tagsStored = JSON.stringify(tags)
+    } else {
+      return NextResponse.json({ error: "tags must be an array of strings or encrypted string" }, { status: 400 })
     }
   }
   if (source !== undefined && source !== null && !isTransactionSource(source)) {
@@ -230,7 +264,7 @@ export async function POST(req: NextRequest) {
       payee: payee.trim(),
       amount: absAmount,
       type,
-      tags: JSON.stringify(tags || []),
+      tags: tagsStored,
       notes: notes || null,
       satsAmount: resolvedSats,
       ...(source ? { source } : {}),
@@ -248,9 +282,10 @@ export async function PUT(req: NextRequest) {
 
   const privacyUser = await prisma.user.findUnique({
     where: { id: session.user.id },
-    select: { privacyTier: true, publicKey: true },
+    select: { privacyTier: true, publicKey: true, encryptedPrivacyKey: true },
   })
   const fullE2eeWrite = userUsesFullE2eeTransactions(privacyUser?.privacyTier)
+  const requiresFieldEncryption = Boolean(privacyUser?.encryptedPrivacyKey?.trim())
 
   const body = await req.json()
   const {
@@ -343,10 +378,47 @@ export async function PUT(req: NextRequest) {
     if (typeof payee !== "string" || payee.trim().length === 0) {
       return NextResponse.json({ error: "Invalid payee" }, { status: 400 })
     }
+    try {
+      assertClientEncryptedString(payee.trim(), {
+        userHasEncryption: requiresFieldEncryption,
+        field: "payee",
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Encryption required"
+      return NextResponse.json({ error: msg }, { status: 400 })
+    }
   }
+  let tagsStoredPut: string | undefined
   if (tags !== undefined) {
-    if (!Array.isArray(tags) || !tags.every((x) => typeof x === "string")) {
-      return NextResponse.json({ error: "tags must be an array of strings" }, { status: 400 })
+    if (typeof tags === "string") {
+      try {
+        assertClientEncryptedString(tags, {
+          userHasEncryption: requiresFieldEncryption,
+          field: "tags",
+        })
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : "Encryption required"
+        return NextResponse.json({ error: msg }, { status: 400 })
+      }
+      tagsStoredPut = tags
+    } else if (Array.isArray(tags) && tags.every((x) => typeof x === "string")) {
+      if (requiresFieldEncryption && tags.length > 0) {
+        return NextResponse.json({ error: "tags must be client-encrypted" }, { status: 400 })
+      }
+      tagsStoredPut = JSON.stringify(tags)
+    } else {
+      return NextResponse.json({ error: "tags must be an array of strings or encrypted string" }, { status: 400 })
+    }
+  }
+  if (notes !== undefined && notes !== null && typeof notes === "string" && notes.trim()) {
+    try {
+      assertClientEncryptedString(notes, {
+        userHasEncryption: requiresFieldEncryption,
+        field: "notes",
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Encryption required"
+      return NextResponse.json({ error: msg }, { status: 400 })
     }
   }
   let explicitSats: number | null | undefined
@@ -388,7 +460,7 @@ export async function PUT(req: NextRequest) {
       ...(amount !== undefined && { amount: newAmount }),
       ...(type !== undefined && { type }),
       ...(envelopeId !== undefined && { envelopeId }),
-      ...(tags !== undefined && { tags: JSON.stringify(tags) }),
+      ...(tagsStoredPut !== undefined && { tags: tagsStoredPut }),
       ...(notes !== undefined && { notes: notes || null }),
       satsAmount,
     },

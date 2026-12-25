@@ -73,7 +73,7 @@ export default function LandingPage() {
           <FeatureCard
             icon={<Shield className="h-6 w-6 text-[#22C55E]" />}
             title="End-to-End Encrypted"
-            description="Your financial data is encrypted before it leaves your browser. Not even we can read it. Your keys, your data, your sovereignty."
+            description="Payees, envelope and tag names, and notes are encrypted on your device before sync. Optional full end-to-end encryption also seals amounts and dates."
           />
         </div>
       </section>
@@ -127,7 +127,7 @@ export default function LandingPage() {
         <div className="flex flex-col items-center gap-3">
           <BitbudgetLogo />
           <p className="text-xs text-muted-foreground">
-            Open-source Bitcoin opportunity cost tracker. Your data is encrypted end-to-end.
+            Open-source Bitcoin opportunity cost tracker. Sensitive budgeting names and notes are encrypted on your device.
           </p>
           <Link href="/faq" prefetch={false} className="text-xs text-muted-foreground/60 hover:text-muted-foreground transition-colors">FAQ</Link>
           <Link

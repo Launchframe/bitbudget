@@ -97,6 +97,7 @@ export function SettingsPage() {
     clearLocalTransactionCache,
     encryptForStorage,
     makeImportDedupeKeyComputer,
+    makeImportEnvelopeCrypto,
     logout,
     subscriptionTier,
     effectiveTier,
@@ -901,8 +902,8 @@ export function SettingsPage() {
         </div>
         <div className="flex flex-col gap-2">
           <p className="text-sm text-muted-foreground">
-            Your sensitive transaction data (payees, descriptions) is encrypted end-to-end.
-            Only you can decrypt it with your passphrase or Nostr key.
+            Standard mode encrypts payees, envelope and tag names, notes, and plans on your device.
+            Full end-to-end encryption also seals amounts and dates; unlock with your passphrase or Nostr key.
           </p>
           <div className="flex items-center gap-2 mt-2">
             <div className="w-2 h-2 rounded-full bg-[#22C55E]" />
@@ -1128,6 +1129,7 @@ export function SettingsPage() {
         onImportError={handleImportError}
         encryptFn={encryptForStorage}
         makeDedupeKeyComputer={makeImportDedupeKeyComputer}
+        makeImportEnvelopeCrypto={makeImportEnvelopeCrypto}
       />
     </div>
   )

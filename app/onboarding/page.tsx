@@ -51,6 +51,18 @@ import {
 } from "@/lib/crypto"
 import { setCachedPrivacyKeyHex } from "@/lib/privacy-key-storage"
 import { syncUserPublicKey } from "@/lib/sync-user-public-key"
+import { resolveImportCrypto } from "@/lib/resolve-import-encrypt-fn"
+import {
+  buildEnvelopeSyncPayload,
+  matchServerEnvelopeIdByHash,
+} from "@/lib/envelope-sync-client"
+import { storedLabelHashForWrite } from "@/lib/client-lookup-label"
+import {
+  decryptEnvelopeNameForDisplay,
+  isSystemSavingsServerRow,
+  withSystemSavingsDraftForSync,
+} from "@/lib/onboarding-envelope-display"
+import { generateKeyPairFromSeed, hexToUint8, publicKeyToHex } from "@/lib/crypto"
 import {
   getPendingNsec,
   clearPendingNsec,
@@ -1156,6 +1168,8 @@ export default function OnboardingPage() {
       return false
     }
     const active = all.filter(isOnboardingVisibleServerEnvelope)
+    const importCrypto = await resolveImportCrypto()
+    const secretKey = importCrypto ? hexToUint8(importCrypto.seedHex) : null
 
     setEnvelopes(prev => {
       const seenIds = new Set<string>()
@@ -1168,7 +1182,7 @@ export default function OnboardingPage() {
         seenIds.add(se.id)
         out.push({
           id: se.id,
-          name: se.name,
+          name: decryptEnvelopeNameForDisplay(se.name, secretKey),
           color: se.color,
           icon: p.icon ?? se.icon ?? pickEnvelopeIconForName(se.name, []),
           monthlyAllotment: p.monthlyAllotment,
@@ -1178,11 +1192,12 @@ export default function OnboardingPage() {
 
       for (const se of active) {
         if (seenIds.has(se.id)) continue
+        const displayName = decryptEnvelopeNameForDisplay(se.name, secretKey)
         out.push({
           id: se.id,
-          name: se.name,
+          name: displayName,
           color: se.color,
-          icon: se.icon ?? pickEnvelopeIconForName(se.name, []),
+          icon: se.icon ?? pickEnvelopeIconForName(displayName, []),
           monthlyAllotment: se.monthlyAllotment ?? 0,
           allocationCadence: "monthly",
         })
@@ -1205,37 +1220,80 @@ export default function OnboardingPage() {
     setEnvelopeStepError(null)
     try {
       let listForSync = list
-      if (listForSync.some(e => !e.id)) {
+      const importCrypto = await resolveImportCrypto()
+      const secretKey = importCrypto ? hexToUint8(importCrypto.seedHex) : null
+      const publicKey = secretKey ? generateKeyPairFromSeed(secretKey).publicKey : null
+      const publicKeyHex = publicKey ? publicKeyToHex(publicKey) : null
+      const accountUsesEncryption = Boolean(importCrypto)
+      let serverEnvelopes: Array<{
+        id: string
+        name: string
+        nameHash?: string | null
+        color: string
+        icon?: string | null
+        monthlyAllotment?: number
+        archived?: boolean
+        deletedAt?: string | null
+        systemRole?: string | null
+      }> = []
+
+      if (listForSync.some(e => !e.id) || accountUsesEncryption) {
         const res = await fetch("/api/envelopes")
         if (res.ok) {
-          const server = await res.json() as Array<{
-            id: string
-            name: string
-            archived?: boolean
-            deletedAt?: string | null
-            systemRole?: string | null
-          }>
+          serverEnvelopes = await res.json() as typeof serverEnvelopes
+          const server = serverEnvelopes
           const byName = new Map<string, string>()
           for (const s of server) {
             if (!isOnboardingVisibleServerEnvelope(s)) continue
             const key = s.name.toLocaleLowerCase()
             if (!byName.has(key)) byName.set(key, s.id)
           }
-          listForSync = listForSync.map(d => {
-            if (d.id) return d
-            const matchedId = byName.get(d.name.trim().toLocaleLowerCase())
-            return matchedId ? { ...d, id: matchedId } : d
+          listForSync = await Promise.all(
+            listForSync.map(async (d) => {
+              if (d.id) return d
+              if (secretKey) {
+                const nameHash = await storedLabelHashForWrite(d.name.trim(), {
+                  secretKey,
+                  publicKeyHex,
+                })
+                const matchedByHash = matchServerEnvelopeIdByHash(d.name, nameHash, server)
+                if (matchedByHash) return { ...d, id: matchedByHash }
+              }
+              const matchedId = byName.get(d.name.trim().toLocaleLowerCase())
+              return matchedId ? { ...d, id: matchedId } : d
+            }),
+          )
+        }
+      }
+
+      if (accountUsesEncryption && secretKey && publicKey) {
+        const systemSav = serverEnvelopes.find(isSystemSavingsServerRow)
+        if (systemSav) {
+          listForSync = withSystemSavingsDraftForSync(listForSync, {
+            id: systemSav.id,
+            color: systemSav.color,
+            icon: systemSav.icon ?? null,
+            monthlyAllotment: systemSav.monthlyAllotment,
           })
         }
       }
+
+      const syncEnvelopes = importCrypto && secretKey && publicKey
+        ? await buildEnvelopeSyncPayload(listForSync, {
+            secretKey,
+            publicKey,
+            accountUsesEncryption,
+          })
+        : listForSync.map((e) => ({ ...e, nameHash: undefined }))
 
       const syncRes = await fetch("/api/envelopes/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          envelopes: listForSync.map(e => ({
+          envelopes: syncEnvelopes.map((e) => ({
             id: e.id,
             name: e.name,
+            nameHash: e.nameHash,
             color: e.color,
             icon: e.icon,
             monthlyAllotment: e.monthlyAllotment,
@@ -1262,14 +1320,22 @@ export default function OnboardingPage() {
         }>
       }
       const merged: DraftEnvelope[] = withoutSystemSavingsEnvelope(
-        data.envelopes.map((se, i) => ({
-          id: se.id,
-          name: se.name,
-          color: se.color,
-          icon: listForSync[i]?.icon ?? se.icon ?? pickEnvelopeIconForName(se.name, []),
-          monthlyAllotment: listForSync[i]?.monthlyAllotment ?? se.monthlyAllotment,
-          allocationCadence: listForSync[i]?.allocationCadence ?? "monthly",
-        })),
+        data.envelopes.map((se, i) => {
+          const plaintextFromSync = listForSync.find((d) => d.id === se.id)?.name
+          const displayName =
+            plaintextFromSync ??
+            (secretKey
+              ? decryptEnvelopeNameForDisplay(se.name, secretKey)
+              : se.name)
+          return {
+            id: se.id,
+            name: displayName,
+            color: se.color,
+            icon: listForSync[i]?.icon ?? se.icon ?? pickEnvelopeIconForName(displayName, []),
+            monthlyAllotment: listForSync[i]?.monthlyAllotment ?? se.monthlyAllotment,
+            allocationCadence: listForSync[i]?.allocationCadence ?? "monthly",
+          }
+        }),
       )
       enterAllocations(merged)
     } finally {
@@ -1951,7 +2017,7 @@ export default function OnboardingPage() {
                   </div>
                 </div>
                 <p className="text-sm text-muted-foreground leading-relaxed">
-                  BitBudget uses your Nostr identity to encrypt your data end-to-end. Your private key never leaves your Nostr extension.
+                  BitBudget uses your Nostr identity to encrypt sensitive budgeting names and notes on your device. Your Nostr secret never leaves your extension.
                 </p>
                 <div className="flex gap-3">
                   <button

@@ -6,7 +6,7 @@ import {
   confirmEncryptedPendingTransactionAtomic,
   confirmPendingTransactionAtomic,
 } from "@/lib/pending-transaction-confirm"
-import { recordPayeeAliasAndMapping } from "@/lib/envelope-matcher"
+import { recordPayeeMappingByHashes } from "@/lib/envelope-matcher"
 import { userUsesFullE2eeTransactions } from "@/lib/privacy-tier"
 import { jsonEncryptedTxnRow } from "@/lib/transaction-json"
 
@@ -25,12 +25,18 @@ export async function POST(req: NextRequest) {
     date,
     notes,
     tags,
-    payeePlain,
-    sourcePayeePlain,
+    payeeMappingHashes,
     encryptedPayload,
     encryptionVersion,
     transactionId,
   } = body
+
+  if (id && typeof id === "string" && (body as { payeePlain?: unknown }).payeePlain !== undefined) {
+    return NextResponse.json(
+      { error: "payeePlain is no longer accepted; send payeeMappingHashes instead" },
+      { status: 400 },
+    )
+  }
 
   if (!id) {
     return NextResponse.json({ error: "ID required" }, { status: 400 })
@@ -140,24 +146,13 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  const importedPlain =
-    typeof sourcePayeePlain === "string" && sourcePayeePlain.trim()
-      ? sourcePayeePlain.trim()
-      : typeof payeePlain === "string" && payeePlain.trim()
-        ? payeePlain.trim()
-        : null
-  const canonicalPlain =
-    typeof payeePlain === "string" && payeePlain.trim()
-      ? payeePlain.trim()
-      : importedPlain
-
-  if (importedPlain && canonicalPlain) {
-    await recordPayeeAliasAndMapping(
-      session.user.id,
-      importedPlain,
-      canonicalPlain,
-      envelopeId,
-    )
+  const hashes: string[] = Array.isArray(payeeMappingHashes)
+    ? payeeMappingHashes.filter(
+        (h: unknown): h is string => typeof h === "string" && h.trim().length > 0,
+      )
+    : []
+  if (hashes.length > 0) {
+    await recordPayeeMappingByHashes(session.user.id, hashes, envelopeId)
   }
 
   return NextResponse.json(transaction, { status: 201 })

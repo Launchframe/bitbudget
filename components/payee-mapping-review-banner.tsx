@@ -15,13 +15,22 @@ import {
   loadIgnoredPayeeMappingSuggestions,
   requestSettingsPayeeMappingsTab,
 } from "@/lib/payee-mapping-dismissals"
+import { decryptPayeeAliasRows, postEncryptedPayeeAlias } from "@/lib/payee-alias-client"
+import { uint8ToHex } from "@/lib/crypto"
 import { Label } from "@/components/ui/label"
 import { ChevronDown, ChevronUp, Link2, Loader2 } from "lucide-react"
 
 type AliasRow = { id: string; sourceNormalized: string; canonicalPayee: string }
 
 export function PayeeMappingReviewBanner() {
-  const { activeTransactions, currentUserId, navigateTo } = useApp()
+  const {
+    activeTransactions,
+    currentUserId,
+    navigateTo,
+    encryptForStorage,
+    getPrivacyPublicKey,
+    getPrivacySecretKey,
+  } = useApp()
   const [aliases, setAliases] = useState<PayeeAliasRule[]>([])
   const [aliasesLoading, setAliasesLoading] = useState(true)
   const [ignored, setIgnored] = useState<Set<string>>(() => new Set())
@@ -35,16 +44,12 @@ export function PayeeMappingReviewBanner() {
       .then((r) => (r.ok ? r.json() : []))
       .then((rows: AliasRow[]) => {
         const list = Array.isArray(rows) ? rows : []
-        setAliases(
-          list.map((a) => ({
-            sourceNormalized: a.sourceNormalized,
-            canonicalPayee: a.canonicalPayee,
-          })),
-        )
+        const secret = getPrivacySecretKey()
+        setAliases(decryptPayeeAliasRows(list, secret, !secret))
       })
       .catch(() => setAliases([]))
       .finally(() => setAliasesLoading(false))
-  }, [])
+  }, [getPrivacySecretKey])
 
   useEffect(() => {
     loadAliases()
@@ -79,13 +84,14 @@ export function PayeeMappingReviewBanner() {
     try {
       for (const v of cluster.variants) {
         if (normalizePayeeKey(v.displayName) === normalizePayeeKey(canonicalDisplay)) continue
-        const res = await fetch("/api/payee-aliases", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            sourceLabel: v.displayName,
-            canonicalPayee: canonicalDisplay,
-          }),
+        const pub = getPrivacyPublicKey()
+        const secret = getPrivacySecretKey()
+        const res = await postEncryptedPayeeAlias(v.displayName, canonicalDisplay, {
+          accountUsesEncryption: Boolean(pub),
+          publicKey: pub,
+          secretKey: secret,
+          publicKeyHex: pub ? uint8ToHex(pub) : null,
+          seal: encryptForStorage,
         })
         if (!res.ok) {
           const err = await res.json().catch(() => ({}))

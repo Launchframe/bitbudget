@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }))
 vi.mock("@/lib/db", () => ({
   prisma: {
-    user: { findUnique: vi.fn().mockResolvedValue({ privacyTier: "standard" }) },
+    user: { findUnique: vi.fn() },
     envelope: { findMany: vi.fn(), create: vi.fn() },
     transaction: { createMany: vi.fn() },
     envelopeFundingBatch: { create: vi.fn(), delete: vi.fn() },
@@ -45,8 +45,13 @@ describe("POST /api/import", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(auth).mockResolvedValue({ user: { id: userId } } as never)
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      publicKey: null,
+      encryptedPrivacyKey: null,
+      privacyTier: "standard",
+    } as never)
     vi.mocked(prisma.envelope.findMany).mockResolvedValue([
-      { id: "env_groceries", name: "Groceries", userId },
+      { id: "env_groceries", name: "Groceries", nameHash: "h_groc", userId },
     ] as never)
     vi.mocked(getBtcPriceForDate).mockResolvedValue(50000)
   })
@@ -275,6 +280,48 @@ describe("POST /api/import", () => {
     expect(vi.mocked(prisma.envelope.findMany)).not.toHaveBeenCalled()
     expect(vi.mocked(prisma.envelope.create)).not.toHaveBeenCalled()
     expect(vi.mocked(prisma.transaction.createMany)).not.toHaveBeenCalled()
+  })
+
+  it("supplies nameHash when creating envelopes for encrypted users", async () => {
+    const { encryptFieldAsymmetric, generateKeyPairFromSeed, publicKeyToHex } = await import(
+      "@/lib/crypto",
+    )
+    const seed = new Uint8Array(32).fill(5)
+    const { publicKey } = generateKeyPairFromSeed(seed)
+    const pubHex = publicKeyToHex(publicKey)
+    const sealed = encryptFieldAsymmetric("Brand New", publicKey)
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      publicKey: pubHex,
+      encryptedPrivacyKey: "wrapped",
+    } as never)
+    vi.mocked(prisma.envelope.findMany).mockResolvedValue([] as never)
+    vi.mocked(prisma.envelope.create).mockResolvedValue({ id: "env_new" } as never)
+    vi.mocked(prisma.transaction.createMany).mockResolvedValue({ count: 1 } as never)
+
+    const res = await POST(
+      postRequest({
+        transactions: [
+          {
+            date: "2026-01-01",
+            payee: "enc1",
+            amount: 5,
+            type: "expense",
+            envelopeName: "Brand New",
+            notes: null,
+          },
+        ],
+        envelopeMapping: { "Brand New": "__new__" },
+        envelopeNameHashes: { "brand new": "hash_bn" },
+        envelopeSealedNames: { "brand new": sealed },
+      }),
+    )
+
+    expect(res.status).toBe(200)
+    expect(vi.mocked(prisma.envelope.create)).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ name: sealed, nameHash: "hash_bn" }),
+      }),
+    )
   })
 
   it("treats empty-string dedupeKey as absent (stored as null, not rejected)", async () => {

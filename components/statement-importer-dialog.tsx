@@ -31,6 +31,11 @@ import type { PayeeMatchCandidate } from "@/lib/transaction-dedup"
 import { clearDraft, loadDraft, saveDraft } from "@/lib/draft-storage"
 import type { PayeeAliasRule } from "@/lib/payee-canonical"
 import { matchLongestAlias, normalizePayeeKey } from "@/lib/payee-canonical"
+import { decryptPayeeAliasRows, postEncryptedPayeeAlias } from "@/lib/payee-alias-client"
+import { openSealedString } from "@/lib/client-sensitive-field"
+import { attachImportEnvelopeMaps } from "@/lib/csv-import-payload"
+import type { ImportEnvelopeCrypto } from "@/lib/import-envelope-maps"
+import { generateKeyPairFromSeed, hexToUint8, publicKeyToHex, uint8ToHex } from "@/lib/crypto"
 import { analyzeCreditRouting } from "@/lib/import-credit-routing"
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -225,7 +230,14 @@ export function StatementImporterDialog({
   initialData?: StatementImporterPrefill | null
   pendingBatchId?: string | null
 }) {
-  const { state, navigateTo, hasPremiumFeatures } = useApp()
+  const {
+    state,
+    navigateTo,
+    hasPremiumFeatures,
+    encryptForStorage,
+    getPrivacyPublicKey,
+    getPrivacySecretKey,
+  } = useApp()
   const monthlyIncome = state.monthlyIncome ?? 0
 
   // ── Core step/file state ──
@@ -493,6 +505,33 @@ export function StatementImporterDialog({
     [onOpenChange, reset],
   )
 
+  const loadEnvelopes = useCallback(async () => {
+    try {
+      const res = await fetch("/api/envelopes")
+      if (res.ok) {
+        const rows = await res.json() as ExistingEnvelope[]
+        const secret = getPrivacySecretKey()
+        setEnvelopes(
+          rows.map((e) => ({
+            ...e,
+            name: openSealedString(e.name, secret, !secret),
+          })),
+        )
+      }
+    } catch {}
+  }, [getPrivacySecretKey])
+
+  const loadAliases = useCallback(async () => {
+    try {
+      const res = await fetch("/api/payee-aliases")
+      if (res.ok) {
+        const rows = await res.json() as Array<{ sourceNormalized: string; canonicalPayee: string }>
+        const secret = getPrivacySecretKey()
+        setLoadedAliases(decryptPayeeAliasRows(rows, secret, !secret))
+      }
+    } catch {}
+  }, [getPrivacySecretKey])
+
   // ─── Draft hydration ─────────────────────────────────────────────────────────
   useEffect(() => {
     if (!open) { openHydratedRef.current = false; return }
@@ -523,7 +562,7 @@ export function StatementImporterDialog({
       void loadEnvelopes()
       void loadAliases()
     }
-  }, [open, initialData, pendingBatchId])
+  }, [open, initialData, pendingBatchId, loadAliases, loadEnvelopes])
 
   // ─── Draft persistence ───────────────────────────────────────────────────────
   useEffect(() => {
@@ -587,7 +626,7 @@ export function StatementImporterDialog({
       }
     }
     void loadPendingBatch()
-  }, [pendingBatchId, open])
+  }, [pendingBatchId, open, loadAliases, loadEnvelopes])
 
   // ─── Undo countdown ──────────────────────────────────────────────────────────
   useEffect(() => {
@@ -619,20 +658,6 @@ export function StatementImporterDialog({
   }, [envelopeSuggestions, localAliases])
 
   // ─── Loaders ─────────────────────────────────────────────────────────────────
-  async function loadEnvelopes() {
-    try {
-      const res = await fetch("/api/envelopes")
-      if (res.ok) setEnvelopes(await res.json() as ExistingEnvelope[])
-    } catch {}
-  }
-
-  async function loadAliases() {
-    try {
-      const res = await fetch("/api/payee-aliases")
-      if (res.ok) setLoadedAliases(await res.json() as PayeeAliasRule[])
-    } catch {}
-  }
-
   async function loadEnvelopeSuggestions(payeesToCheck: string[]) {
     if (payeesToCheck.length === 0) return
     try {
@@ -923,17 +948,31 @@ export function StatementImporterDialog({
       const encInstitutionName = institutionName ? await encrypt(institutionName) : null
 
       const dates = parsed.map(t => t.date).sort()
-      const res = await fetch("/api/import", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const secretKey = hexToUint8(seedHex)
+      const { publicKey } = generateKeyPairFromSeed(secretKey)
+      const importCrypto: ImportEnvelopeCrypto = {
+        seedHex,
+        secretKey,
+        publicKeyHex: publicKeyToHex(publicKey),
+        encryptName: encrypt,
+        accountUsesEncryption: true,
+      }
+      const importBody = await attachImportEnvelopeMaps(
+        {
           transactions: toImport,
           envelopeMapping: {},
           source: "statement_import",
           institutionName: encInstitutionName,
           dateRange: dates.length > 0 ? { from: dates[0]!, to: dates[dates.length - 1]! } : undefined,
           statementFormat: statementFormat ?? "fold_csv",
-        }),
+        },
+        toImport.map((t) => t.envelopeName),
+        importCrypto,
+      )
+      const res = await fetch("/api/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(importBody),
       })
 
       let data: { imported?: number; skipped?: number; duplicates?: number; newEnvelopes?: string[]; importBatchId?: string; error?: string }
@@ -966,13 +1005,21 @@ export function StatementImporterDialog({
         }
 
         // Save new aliases
+        const pub = getPrivacyPublicKey()
+        const secret = getPrivacySecretKey()
         for (const [source, canonical] of Object.entries(localAliases)) {
-          const alreadyLoaded = loadedAliases.some(a => a.sourceNormalized === normalizePayeeKey(source) && a.canonicalPayee === canonical)
+          const alreadyLoaded = loadedAliases.some(
+            (a) =>
+              normalizePayeeKey(a.sourceNormalized) === normalizePayeeKey(source) &&
+              normalizePayeeKey(a.canonicalPayee) === normalizePayeeKey(canonical),
+          )
           if (!alreadyLoaded) {
-            await fetch("/api/payee-aliases", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ sourceLabel: source, canonicalPayee: canonical }),
+            await postEncryptedPayeeAlias(source, canonical, {
+              accountUsesEncryption: Boolean(pub),
+              publicKey: pub,
+              secretKey: secret,
+              publicKeyHex: pub ? uint8ToHex(pub) : null,
+              seal: encryptForStorage,
             }).catch(() => {})
           }
         }

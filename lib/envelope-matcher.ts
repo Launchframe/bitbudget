@@ -15,6 +15,9 @@ import {
   fuzzyMatchCollapsedKey,
   levenshteinDistance,
 } from "@/lib/payee-match-keys"
+import { hashStoredLabelKey } from "@/lib/client-sensitive-field"
+import { encryptFieldForUser } from "@/lib/server-encrypt"
+import { loadUserClientEncryptionMeta } from "@/lib/user-client-encryption"
 
 interface MatchResult {
   envelopeId: string
@@ -69,11 +72,21 @@ async function loadUserAliases(userId: string): Promise<PayeeAliasRule[]> {
     where: { userId },
     select: { id: true, sourceNormalized: true, canonicalPayee: true },
   })
-  return rows.map((r) => ({
-    id: r.id,
-    sourceNormalized: r.sourceNormalized,
-    canonicalPayee: r.canonicalPayee,
-  }))
+  return rows
+    .filter(
+      (r) =>
+        !looksLikeAliasCiphertext(r.sourceNormalized) &&
+        !looksLikeAliasCiphertext(r.canonicalPayee),
+    )
+    .map((r) => ({
+      id: r.id,
+      sourceNormalized: r.sourceNormalized,
+      canonicalPayee: r.canonicalPayee,
+    }))
+}
+
+function looksLikeAliasCiphertext(value: string): boolean {
+  return /^[A-Za-z0-9+/]{44,}={0,2}$/.test(value) && value.length % 4 === 0
 }
 
 function resolveAliasCanonical(payee: string, aliases: PayeeAliasRule[]): string | null {
@@ -180,6 +193,24 @@ export function matchByCategory(
  * Upsert hashed payee keys when a user confirms a transaction.
  * Multiple hashes per merchant (variants) share the same envelope mapping.
  */
+export async function recordPayeeMappingByHashes(
+  userId: string,
+  payeeHashes: string[],
+  envelopeId: string,
+): Promise<void> {
+  const unique = [...new Set(payeeHashes.map((h) => h.trim()).filter(Boolean))]
+  if (unique.length === 0) return
+  await Promise.all(
+    unique.map((payeeHash) =>
+      prisma.payeeEnvelopeMapping.upsert({
+        where: { userId_payeeHash: { userId, payeeHash } },
+        create: { userId, payeeHash, envelopeId, count: 1 },
+        update: { envelopeId, count: { increment: 1 } },
+      }),
+    ),
+  )
+}
+
 export async function recordPayeeMapping(
   userId: string,
   payee: string,
@@ -217,16 +248,26 @@ export async function recordPayeeAliasAndMapping(
   const canon = canonicalPayee.trim()
   if (!canon) return
 
+  const { requiresEncryption, publicKeyHex } = await loadUserClientEncryptionMeta(userId)
+  const sourceHash = hashStoredLabelKey(sourceNormalized, publicKeyHex)
+  let sourceStored = sourceNormalized
+  let canonStored = canon
+  if (requiresEncryption && publicKeyHex) {
+    sourceStored = encryptFieldForUser(sourceNormalized, publicKeyHex) ?? sourceNormalized
+    canonStored = encryptFieldForUser(canon, publicKeyHex) ?? canon
+  }
+
   await prisma.payeeDisplayAlias.upsert({
     where: {
-      userId_sourceNormalized: { userId, sourceNormalized },
+      userId_sourceHash: { userId, sourceHash },
     },
     create: {
       userId,
-      sourceNormalized,
-      canonicalPayee: canon,
+      sourceHash,
+      sourceNormalized: sourceStored,
+      canonicalPayee: canonStored,
     },
-    update: { canonicalPayee: canon },
+    update: { canonicalPayee: canonStored, sourceNormalized: sourceStored },
   })
 
   await recordPayeeMapping(userId, sourceLabel, envelopeId)

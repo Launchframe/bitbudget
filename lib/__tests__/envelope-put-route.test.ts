@@ -5,6 +5,7 @@ vi.mock("@/lib/auth", () => ({ auth: vi.fn() }))
 vi.mock("@/lib/db", () => ({
   prisma: {
     envelope: { findFirst: vi.fn(), update: vi.fn() },
+    user: { findUnique: vi.fn() },
   },
 }))
 
@@ -19,6 +20,10 @@ describe("PUT /api/envelopes monthlyAllotment validation", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(auth).mockResolvedValue({ user: { id: userId } } as never)
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      publicKey: null,
+      encryptedPrivacyKey: null,
+    } as never)
     vi.mocked(prisma.envelope.findFirst).mockResolvedValue({
       id: envelopeId,
       userId,

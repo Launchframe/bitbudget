@@ -34,6 +34,9 @@ import { parseCSVFile } from "@/lib/csv"
 import type { CsvParseResult, ParsedTransaction } from "@/lib/csv"
 import type { Transaction } from "@/lib/data"
 import { resolveImportCrypto } from "@/lib/resolve-import-encrypt-fn"
+import type { ImportEnvelopeCrypto } from "@/lib/import-envelope-maps"
+import { attachImportEnvelopeMaps } from "@/lib/csv-import-payload"
+import { generateKeyPairFromSeed, hexToUint8, publicKeyToHex } from "@/lib/crypto"
 import { transactionCollisionKey } from "@/lib/transaction-dedup"
 import { makeDedupeKeyComputer, type DedupeKeyComputer } from "@/lib/import-dedupe-key"
 
@@ -98,6 +101,7 @@ export function CSVImportDialog({
   onImportError,
   encryptFn: encryptFnProp,
   makeDedupeKeyComputer: makeDedupeKeyComputerProp,
+  makeImportEnvelopeCrypto: makeImportEnvelopeCryptoProp,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -126,6 +130,7 @@ export function CSVImportDialog({
    * dialog derives one from the resolved import crypto seed. Returns null if locked.
    */
   makeDedupeKeyComputer?: () => DedupeKeyComputer | null
+  makeImportEnvelopeCrypto?: () => ImportEnvelopeCrypto | null
 }) {
   const [step, setStep] = useState<Step>("preview")
   const [dedupMode, setDedupMode] = useState<DedupMode | null>(null)
@@ -291,6 +296,7 @@ export function CSVImportDialog({
     try {
       let encrypt: EncryptFn
       let dedupeComputer: DedupeKeyComputer | null
+      let importCrypto: ImportEnvelopeCrypto | null = makeImportEnvelopeCryptoProp?.() ?? null
       if (encryptFnProp) {
         encrypt = encryptFnProp
         dedupeComputer = makeDedupeKeyComputerProp?.() ?? null
@@ -304,6 +310,15 @@ export function CSVImportDialog({
         }
         encrypt = crypto.encrypt
         dedupeComputer = makeDedupeKeyComputer(crypto.seedHex)
+        const secretKey = hexToUint8(crypto.seedHex)
+        const { publicKey } = generateKeyPairFromSeed(secretKey)
+        importCrypto = {
+          seedHex: crypto.seedHex,
+          secretKey,
+          publicKeyHex: publicKeyToHex(publicKey),
+          encryptName: encrypt,
+          accountUsesEncryption: true,
+        }
       }
 
       const skipEnv = skippedNames()
@@ -366,13 +381,15 @@ export function CSVImportDialog({
 
       for (let start = 0; start < encryptedTxns.length; start += IMPORT_CHUNK_SIZE) {
         const chunk = encryptedTxns.slice(start, start + IMPORT_CHUNK_SIZE)
+        const importBody = await attachImportEnvelopeMaps(
+          { transactions: chunk, envelopeMapping: mapping },
+          encryptedTxns.map((t) => t.envelopeName),
+          importCrypto,
+        )
         const res = await fetch("/api/import", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            transactions: chunk,
-            envelopeMapping: mapping,
-          }),
+          body: JSON.stringify(importBody),
         })
 
         if (!res.ok) {

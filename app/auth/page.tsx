@@ -728,8 +728,8 @@ export default function AuthPage() {
         </div>
 
         <p className="text-xs text-muted-foreground text-center max-w-sm">
-          Payee and notes are encrypted end-to-end. BitBudget can still see some transaction metadata, including date,
-          amount, and certain categories or tags.
+          Standard privacy encrypts payees, envelope and tag names, and notes on your device. Amounts, dates, and
+          envelope assignments remain server-readable unless you choose full end-to-end encryption in Settings.
         </p>
       </div>
 
