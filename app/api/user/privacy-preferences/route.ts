@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
-import { isPrivacyTier } from "@/lib/privacy-tier"
+import { privacyTierChangeBlockedResponse } from "@/lib/privacy-tier-settings"
 
 type PrivacyPreferencesBody = {
   privacyTier?: unknown
@@ -45,8 +45,9 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "No privacy preferences to update" }, { status: 400 })
   }
 
-  if (hasTier && !isPrivacyTier(body.privacyTier)) {
-    return NextResponse.json({ error: "Invalid privacyTier" }, { status: 400 })
+  if (hasTier) {
+    const tierBlock = await privacyTierChangeBlockedResponse(session.user.id, body.privacyTier)
+    if (tierBlock) return tierBlock
   }
 
   if (aiOptInRaw !== undefined && typeof aiOptInRaw !== "boolean") {

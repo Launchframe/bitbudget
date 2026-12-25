@@ -25,7 +25,7 @@ import {
   resolvePremiumRenewalPromptForUser,
 } from "@/lib/premium-renewal-server"
 import { validateDecimal12_2, validateDecimal4_2Positive } from "@/lib/decimal-validation"
-import { privacyTierPutBlockedResponse } from "@/lib/privacy-tier-settings"
+import { privacyTierChangeBlockedResponse } from "@/lib/privacy-tier-settings"
 import { booleanSettingsFieldError, setupGuideSnoozedUntilError } from "@/lib/user-settings-validation"
 
 /** JSON body for PUT: only these keys are read; extra keys are ignored. */
@@ -447,7 +447,7 @@ export async function PUT(req: NextRequest) {
   }
 
   if (body.privacyTier !== undefined) {
-    const tierBlock = await privacyTierPutBlockedResponse(userId, body.privacyTier)
+    const tierBlock = await privacyTierChangeBlockedResponse(userId, body.privacyTier)
     if (tierBlock) return tierBlock
   }
 

@@ -45,10 +45,42 @@ describe("PATCH /api/user/privacy-preferences", () => {
     expect(body.error).toMatch(/privacyTier/i)
   })
 
+  it("returns 409 when changing privacyTier with any transaction footprint", async () => {
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      privacyTier: "standard",
+      _count: {
+        transactions: 0,
+        pendingTransactions: 0,
+        encryptedTransactions: 0,
+        encryptedPendingTransactions: 1,
+      },
+    } as never)
+
+    const res = await PATCH(
+      new Request("http://localhost/api/user/privacy-preferences", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ privacyTier: "full_e2ee" }),
+      }) as never,
+    )
+    expect(res.status).toBe(409)
+    expect(prisma.user.update).not.toHaveBeenCalled()
+  })
+
   it("persists privacyTier, sets privacyTierConsentedAt, and returns ISO timestamp", async () => {
     const consentedAt = new Date("2026-12-25T10:00:00.000Z")
     vi.useFakeTimers()
     vi.setSystemTime(consentedAt)
+
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      privacyTier: "standard",
+      _count: {
+        transactions: 0,
+        pendingTransactions: 0,
+        encryptedTransactions: 0,
+        encryptedPendingTransactions: 0,
+      },
+    } as never)
 
     vi.mocked(prisma.user.update).mockResolvedValue({
       privacyTier: "full_e2ee",
