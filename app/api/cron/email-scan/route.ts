@@ -1,7 +1,10 @@
 import { NextRequest } from "next/server"
 import { cronAuthFailureResponse } from "@/lib/cron-auth"
 import { prisma } from "@/lib/db"
-import { decryptConnectedEmailTokensFromRow } from "@/lib/connected-email-account-crypto"
+import {
+  backfillPlaintextConnectedEmailTokens,
+  decryptConnectedEmailTokensFromRow,
+} from "@/lib/connected-email-account-crypto"
 import { requirePremiumOrTrial } from "@/lib/subscription"
 import { runCron } from "@/lib/run-cron"
 
@@ -10,6 +13,7 @@ export async function GET(req: NextRequest) {
   if (authFailure) return authFailure
 
   return runCron("email-scan", async () => {
+    const tokensBackfilled = await backfillPlaintextConnectedEmailTokens()
     const approvedSenders = await prisma.approvedReceiptSender.findMany()
     if (approvedSenders.length === 0) {
       return { scanned: 0, reason: "No approved senders", processed: 0 }
@@ -30,6 +34,6 @@ export async function GET(req: NextRequest) {
       })
     }
 
-    return { scanned: accounts.length, processed: 0 }
+    return { scanned: accounts.length, processed: 0, tokensBackfilled }
   })
 }

@@ -3,7 +3,25 @@ import { prisma } from "@/lib/db"
 import {
   decryptOAuthTokenAtRest,
   encryptOAuthTokenAtRest,
+  isAppDataEncryptionKeyConfigured,
 } from "@/lib/app-token-encrypt"
+
+const APP_ENCRYPTED_TOKEN_PREFIX = "enc:v1:"
+
+/** Rows that still have legacy plaintext OAuth tokens in either column. */
+export function plaintextConnectedEmailTokenWhere(): Prisma.ConnectedEmailAccountWhereInput {
+  return {
+    OR: [
+      { NOT: { accessToken: { startsWith: APP_ENCRYPTED_TOKEN_PREFIX } } },
+      {
+        AND: [
+          { refreshToken: { not: null } },
+          { NOT: { refreshToken: { startsWith: APP_ENCRYPTED_TOKEN_PREFIX } } },
+        ],
+      },
+    ],
+  }
+}
 
 export function encryptConnectedEmailTokensForWrite(row: {
   accessToken: string
@@ -56,27 +74,32 @@ export async function updateConnectedEmailAccountTokens(
   id: string,
   tokens: { accessToken: string; refreshToken?: string | null },
 ) {
-  const enc = encryptConnectedEmailTokensForWrite(tokens)
+  const data: Prisma.ConnectedEmailAccountUpdateInput = {
+    accessToken: encryptOAuthTokenAtRest(tokens.accessToken) ?? tokens.accessToken,
+  }
+  if (tokens.refreshToken !== undefined) {
+    data.refreshToken =
+      tokens.refreshToken == null || tokens.refreshToken === ""
+        ? null
+        : encryptOAuthTokenAtRest(tokens.refreshToken)
+  }
   return prisma.connectedEmailAccount.update({
     where: { id },
-    data: {
-      accessToken: enc.accessToken,
-      refreshToken: enc.refreshToken,
-    },
+    data,
   })
 }
 
 /** Best-effort migration for legacy plaintext OAuth token rows (cron / ops). */
 export async function backfillPlaintextConnectedEmailTokens(limit = 50): Promise<number> {
-  const rows = await prisma.connectedEmailAccount.findMany({ take: limit })
+  if (!isAppDataEncryptionKeyConfigured()) return 0
+
+  const rows = await prisma.connectedEmailAccount.findMany({
+    where: plaintextConnectedEmailTokenWhere(),
+    orderBy: { id: "asc" },
+    take: limit,
+  })
   let updated = 0
   for (const row of rows) {
-    if (
-      row.accessToken.startsWith("enc:v1:") &&
-      (row.refreshToken == null || row.refreshToken.startsWith("enc:v1:"))
-    ) {
-      continue
-    }
     const enc = encryptConnectedEmailTokensForWrite({
       accessToken: decryptOAuthTokenAtRest(row.accessToken) ?? row.accessToken,
       refreshToken:

@@ -18,6 +18,16 @@ export function looksLikeAppEncryptedToken(value: string): boolean {
   return value.startsWith(PREFIX)
 }
 
+export function isAppDataEncryptionKeyConfigured(): boolean {
+  const raw = process.env.APP_DATA_ENCRYPTION_KEY?.trim()
+  if (!raw) return false
+  try {
+    return Buffer.from(raw, "base64").length === 32
+  } catch {
+    return false
+  }
+}
+
 export function encryptOAuthTokenAtRest(plaintext: string | null | undefined): string | null {
   if (plaintext == null || plaintext === "") return plaintext ?? null
   const key = encryptionKeyBytes()

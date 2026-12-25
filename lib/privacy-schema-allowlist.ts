@@ -80,16 +80,6 @@ export const PLAINTEXT_SENSITIVE_ALLOWLIST: ReadonlyArray<{
     policySnippet: "Plaid item and account metadata",
   },
   {
-    model: "ConnectedEmailAccount",
-    field: "accessToken",
-    policySnippet: "encrypted at rest with application keys",
-  },
-  {
-    model: "ConnectedEmailAccount",
-    field: "refreshToken",
-    policySnippet: "encrypted at rest with application keys",
-  },
-  {
     model: "ApprovedReceiptSender",
     field: "displayName",
     policySnippet: "admin-approved receipt sender",
