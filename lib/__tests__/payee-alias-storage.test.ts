@@ -50,7 +50,8 @@ describe("payee alias storage", () => {
 
     expect(looksLikeAsymmetricCiphertext(body.canonicalPayee)).toBe(true)
     expect(looksLikeAsymmetricCiphertext(body.sourceNormalized)).toBe(true)
-    expect(body.migrationSourceLabel).toBe("WM SUPERCENTER 1234")
+    expect("migrationSourceLabel" in body).toBe(false)
+    expect("sourceLabel" in body).toBe(false)
 
     const decrypted = decryptPayeeAliasApiRows(
       [

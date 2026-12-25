@@ -10,11 +10,7 @@ import {
   looksLikeAsymmetricCiphertext,
   uint8ToHex,
 } from "@/lib/crypto"
-import {
-  legacyPayeeAliasLookupKey,
-  payeeAliasLookupKey,
-  preparePayeeAliasUpsertBody,
-} from "@/lib/payee-alias-storage"
+import { payeeAliasLookupKey, preparePayeeAliasUpsertBody } from "@/lib/payee-alias-storage"
 
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }))
 vi.mock("@/lib/db", () => ({
@@ -110,33 +106,17 @@ describe("payee-aliases API integration", () => {
     expect(response.status).toBe(401)
   })
 
-  it("deletes legacy leg: row when saving encrypted alias", async () => {
+  it("rejects migrationSourceLabel plaintext on POST", async () => {
     const { body } = await encryptedBody()
-    vi.mocked(prisma.payeeDisplayAlias.deleteMany).mockResolvedValue({ count: 1 })
-    vi.mocked(prisma.payeeDisplayAlias.upsert).mockResolvedValue({
-      id: "alias_1",
-      userId,
-      sourceLookupKey: body.sourceLookupKey,
-      sourceNormalized: body.sourceNormalized,
-      canonicalPayee: body.canonicalPayee,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    })
-
-    await POST(
+    const response = await POST(
       new NextRequest("http://localhost/api/payee-aliases", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, migrationSourceLabel: "Target Store" }),
       }),
     )
-
-    expect(prisma.payeeDisplayAlias.deleteMany).toHaveBeenCalledWith({
-      where: {
-        userId,
-        sourceLookupKey: legacyPayeeAliasLookupKey("target t-1234"),
-      },
-    })
+    expect(response.status).toBe(400)
+    expect(prisma.payeeDisplayAlias.upsert).not.toHaveBeenCalled()
   })
 
   it("enforces DELETE ownership", async () => {

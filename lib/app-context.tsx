@@ -43,6 +43,7 @@ import {
 } from "@/lib/crypto"
 import { ENCRYPTED_DISPLAY } from "@/lib/encrypted-display"
 import { makeDedupeKeyComputer, type DedupeKeyComputer } from "@/lib/import-dedupe-key"
+import { migrateLegacyPayeeAliasesOnUnlock } from "@/lib/payee-alias-storage"
 import { requestBulkDeleteTransactions } from "@/lib/bulk-delete-client"
 import {
   clearPrivacyKeyCache,
@@ -973,6 +974,13 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
         }
       }
       await refreshData()
+      await migrateLegacyPayeeAliasesOnUnlock({
+        encryptForStorage: async (plaintext: string) => {
+          if (!publicKeyRef.current || !plaintext) return plaintext
+          return encryptFieldAsymmetric(plaintext, publicKeyRef.current)
+        },
+        withPrivacyKey: async (fn) => fn(key),
+      })
     })()
   }, [refreshData])
 

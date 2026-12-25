@@ -56,6 +56,7 @@ import {
 } from "@/lib/transaction-dates"
 import { pickTransactionSuccessMessage } from "@/lib/transaction-success-messages"
 import { TransactionSuccessView } from "@/components/transaction-success-view"
+import { newTransactionDialogMessagesAfterReset } from "@/lib/new-transaction-dialog-messages"
 import { ExpenseImpactBand } from "@/components/expense-impact-band"
 
 type Cadence = "weekly" | "biweekly" | "monthly" | "quarterly" | "annual"
@@ -658,7 +659,9 @@ export function NewTransactionDialog() {
     setValidationErrors({})
     setPayeeMatchHint(null)
     setImportSourcePayee(null)
-    setAliasSaveMessage(null)
+    const clearedMessages = newTransactionDialogMessagesAfterReset()
+    setAliasSaveMessage(clearedMessages.aliasSaveMessage)
+    setShortcutSaveMessage(clearedMessages.shortcutSaveMessage)
     setDuplicateExisting(null)
     setDraftLoaded(false)
     if (clearStoredDraft) clearDraft(DRAFT_KEY)
@@ -879,6 +882,7 @@ export function NewTransactionDialog() {
             payee={successSnapshot.payee}
             amount={successSnapshot.amount}
             opportunityCostEnabled={state.opportunityCostEnabled}
+            shortcutSaveMessage={shortcutSaveMessage}
             onDone={finishSuccessAndClose}
           />
         ) : (

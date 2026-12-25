@@ -24,8 +24,6 @@ export interface PayeeAliasUpsertBody {
   sourceLookupKey: string
   sourceNormalized: string
   canonicalPayee: string
-  /** Plain normalized source label — used only to delete legacy `leg:` rows server-side. */
-  migrationSourceLabel: string
 }
 
 function normalizeSeedHex(seedHex: string): string {
@@ -116,7 +114,74 @@ export async function preparePayeeAliasUpsertBody(
     sourceLookupKey,
     sourceNormalized: sourceEnc,
     canonicalPayee: canonEnc,
-    migrationSourceLabel: src,
+  }
+}
+
+export async function fetchPayeeAliasApiRows(): Promise<PayeeAliasApiRow[]> {
+  const res = await fetch("/api/payee-aliases")
+  if (!res.ok) return []
+  const rows = (await res.json()) as PayeeAliasApiRow[]
+  return Array.isArray(rows) ? rows : []
+}
+
+export async function deletePayeeAliasById(id: string): Promise<boolean> {
+  const res = await fetch(`/api/payee-aliases?id=${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  })
+  return res.ok
+}
+
+/** Legacy rows keyed by `leg:` + normalized source for the same import descriptor. */
+export function legacyPayeeAliasRowIdsForSource(
+  rows: PayeeAliasApiRow[],
+  sourceLabel: string,
+): string[] {
+  const norm = normalizePayeeKey(sourceLabel.trim())
+  if (norm.length < 2) return []
+  const legacyKey = legacyPayeeAliasLookupKey(norm)
+  return rows
+    .filter((row) => isLegacyPayeeAliasRow(row) && row.sourceLookupKey === legacyKey)
+    .map((row) => row.id)
+}
+
+async function deleteLegacyPayeeAliasRowsForSource(
+  sourceLabel: string,
+  rowsBeforeUpsert?: PayeeAliasApiRow[],
+): Promise<void> {
+  const rows = rowsBeforeUpsert ?? (await fetchPayeeAliasApiRows())
+  const ids = legacyPayeeAliasRowIdsForSource(rows, sourceLabel)
+  await Promise.all(ids.map((id) => deletePayeeAliasById(id)))
+}
+
+/**
+ * Re-encrypt legacy plaintext alias rows after the user unlocks. Skips rows that fail encryption.
+ */
+export async function migrateLegacyPayeeAliasesOnUnlock(deps: {
+  encryptForStorage: (plaintext: string) => Promise<string>
+  withPrivacyKey: <T>(fn: (key: Uint8Array) => T | Promise<T>) => Promise<T | null>
+}): Promise<void> {
+  const rows = await fetchPayeeAliasApiRows()
+  const legacyRows = rows.filter(isLegacyPayeeAliasRow)
+  if (legacyRows.length === 0) return
+
+  const decrypted = await deps.withPrivacyKey((key) => decryptPayeeAliasApiRows(legacyRows, key))
+  if (!decrypted) return
+
+  for (let i = 0; i < legacyRows.length; i += 1) {
+    const row = legacyRows[i]
+    const rule = decrypted[i]
+    if (!row || !rule) continue
+    const sourceLabel = rule.sourceNormalized.trim()
+    const canonical = rule.canonicalPayee.trim()
+    if (sourceLabel.length < 2 || canonical.length < 2) continue
+    try {
+      const res = await postPayeeAliasUpsert(sourceLabel, canonical, deps, rows)
+      if (res.ok) {
+        await deletePayeeAliasById(row.id)
+      }
+    } catch {
+      /* keep legacy row until user re-saves */
+    }
   }
 }
 
@@ -138,6 +203,7 @@ export async function postPayeeAliasUpsert(
     encryptForStorage: (plaintext: string) => Promise<string>
     withPrivacyKey: <T>(fn: (key: Uint8Array) => T | Promise<T>) => Promise<T | null>
   },
+  cachedRows?: PayeeAliasApiRow[],
 ): Promise<Response> {
   let privacyKey: Uint8Array | null = null
   await deps.withPrivacyKey((key) => {
@@ -150,9 +216,14 @@ export async function postPayeeAliasUpsert(
     deps.encryptForStorage,
     privacyKey,
   )
-  return fetch("/api/payee-aliases", {
+  const rowsSnapshot = cachedRows ?? (await fetchPayeeAliasApiRows())
+  const res = await fetch("/api/payee-aliases", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   })
+  if (res.ok) {
+    await deleteLegacyPayeeAliasRowsForSource(sourceLabel, rowsSnapshot)
+  }
+  return res
 }

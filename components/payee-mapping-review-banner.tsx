@@ -15,6 +15,7 @@ import {
   loadIgnoredPayeeMappingSuggestions,
   requestSettingsPayeeMappingsTab,
 } from "@/lib/payee-mapping-dismissals"
+import { isPayeeAliasSaveError } from "@/lib/payee-alias-errors"
 import { fetchDecryptedPayeeAliases, postPayeeAliasUpsert } from "@/lib/payee-alias-storage"
 import { Label } from "@/components/ui/label"
 import { ChevronDown, ChevronUp, Link2, Loader2 } from "lucide-react"
@@ -70,13 +71,22 @@ export function PayeeMappingReviewBanner() {
     try {
       for (const v of cluster.variants) {
         if (normalizePayeeKey(v.displayName) === normalizePayeeKey(canonicalDisplay)) continue
-        const res = await postPayeeAliasUpsert(v.displayName, canonicalDisplay, {
-          encryptForStorage,
-          withPrivacyKey,
-        })
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}))
-          setError(typeof err.error === "string" ? err.error : "Could not save mapping")
+        try {
+          const res = await postPayeeAliasUpsert(v.displayName, canonicalDisplay, {
+            encryptForStorage,
+            withPrivacyKey,
+          })
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}))
+            setError(typeof err.error === "string" ? err.error : "Could not save mapping")
+            break
+          }
+        } catch (error) {
+          if (isPayeeAliasSaveError(error)) {
+            setError(error.message)
+            break
+          }
+          setError("Could not save mapping")
           break
         }
       }

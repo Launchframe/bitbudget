@@ -88,7 +88,7 @@ export const SCHEMA_FIELD_CLASSIFICATION: Record<string, SchemaFieldKind> = {
   "PendingStatementBatch.dateTo": "non-sensitive",
   "PendingStatementBatch.format": "non-sensitive",
   "PendingStatementBatch.id": "non-sensitive",
-  "PendingStatementBatch.institutionName": "encrypted",
+  "PendingStatementBatch.institutionName": "disclosed-plaintext",
   "PendingStatementBatch.source": "non-sensitive",
   "PendingStatementBatch.transactions": "encrypted",
   "PendingStatementBatch.userId": "non-sensitive",
@@ -298,6 +298,7 @@ export const SCHEMA_FIELD_CLASSIFICATION: Record<string, SchemaFieldKind> = {
 export const DISCLOSED_FIELD_POLICY_SNIPPETS: Record<string, string> = {
   "PendingTransaction.payee": "pending transaction",
   "PendingTransaction.notes": "pending transaction",
+  "PendingStatementBatch.institutionName": "email statement review",
   "PendingTransaction.rawInput": "short snippets from a receipt",
   "PlaidItem.institutionName": "Plaid item and account metadata",
   "PlaidAccount.accountName": "Plaid item and account metadata",

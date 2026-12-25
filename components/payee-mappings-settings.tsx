@@ -147,16 +147,25 @@ export function PayeeMappingsSettings() {
       let savedCount = 0
       for (const v of cluster.variants) {
         if (normalizePayeeKey(v.displayName) === normalizePayeeKey(canonicalDisplay)) continue
-        const res = await postPayeeAliasUpsert(v.displayName, canonicalDisplay, {
-          encryptForStorage,
-          withPrivacyKey,
-        })
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}))
-          setFormError(typeof err.error === "string" ? err.error : "Some mappings failed")
+        try {
+          const res = await postPayeeAliasUpsert(v.displayName, canonicalDisplay, {
+            encryptForStorage,
+            withPrivacyKey,
+          })
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}))
+            setFormError(typeof err.error === "string" ? err.error : "Some mappings failed")
+            return
+          }
+          savedCount += 1
+        } catch (error) {
+          if (isPayeeAliasSaveError(error)) {
+            setFormError(error.message)
+            return
+          }
+          setFormError("Some mappings failed")
           return
         }
-        savedCount += 1
       }
       loadAliases()
       showSuccess(

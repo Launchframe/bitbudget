@@ -2,11 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { looksLikeAsymmetricCiphertext } from "@/lib/crypto"
-import { normalizePayeeKey } from "@/lib/payee-canonical"
-import {
-  isValidEncryptedAliasLookupKey,
-  legacyPayeeAliasLookupKey,
-} from "@/lib/payee-alias-storage"
+import { isValidEncryptedAliasLookupKey } from "@/lib/payee-alias-storage"
 
 const MAX_CIPHER_LEN = 12_000
 
@@ -60,6 +56,9 @@ export async function POST(req: NextRequest) {
   if (typeof raw.sourceLabel === "string" && raw.sourceLabel.trim()) {
     return NextResponse.json({ error: "Plaintext alias writes are not allowed" }, { status: 400 })
   }
+  if (typeof raw.migrationSourceLabel === "string" && raw.migrationSourceLabel.trim()) {
+    return NextResponse.json({ error: "Plaintext alias writes are not allowed" }, { status: 400 })
+  }
 
   const sourceLookupKey =
     typeof raw.sourceLookupKey === "string" ? raw.sourceLookupKey.trim().toLowerCase() : ""
@@ -75,20 +74,6 @@ export async function POST(req: NextRequest) {
   for (const field of [sourceNormalized, canonicalPayee]) {
     const err = validateCiphertextField(field)
     if (err) return NextResponse.json({ error: err }, { status: 400 })
-  }
-
-  const migrationLabel =
-    typeof raw.migrationSourceLabel === "string" ? raw.migrationSourceLabel.trim() : ""
-  if (migrationLabel) {
-    const norm = normalizePayeeKey(migrationLabel)
-    if (norm.length >= 2) {
-      await prisma.payeeDisplayAlias.deleteMany({
-        where: {
-          userId: session.user.id,
-          sourceLookupKey: legacyPayeeAliasLookupKey(norm),
-        },
-      })
-    }
   }
 
   const row = await prisma.payeeDisplayAlias.upsert({

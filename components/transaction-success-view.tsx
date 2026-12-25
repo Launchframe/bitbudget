@@ -9,6 +9,7 @@ interface TransactionSuccessViewProps {
   payee: string
   amount: number
   opportunityCostEnabled: boolean
+  shortcutSaveMessage?: string | null
   onDone: () => void
 }
 
@@ -17,6 +18,7 @@ export function TransactionSuccessView({
   payee,
   amount,
   opportunityCostEnabled,
+  shortcutSaveMessage,
   onDone,
 }: TransactionSuccessViewProps) {
   return (
@@ -35,6 +37,11 @@ export function TransactionSuccessView({
                 {formatUsdPrecise(amount)}
               </span>
             </p>
+            {shortcutSaveMessage ? (
+              <p className="text-xs text-amber-200/90" role="status">
+                {shortcutSaveMessage}
+              </p>
+            ) : null}
           </div>
         </div>
         <div className="shrink-0 border-t border-[#1F1F1F] bg-[#0D0D0D] px-6 py-4">
