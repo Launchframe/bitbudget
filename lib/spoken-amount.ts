@@ -116,11 +116,29 @@ function looksLikeCardContext(text: string, index: number): boolean {
   return /\bcard\s*$/.test(before) || /\bending\s+in\s*$/.test(before)
 }
 
-function looksLikeStandaloneDate(text: string, index: number, raw: string): boolean {
-  const start = Math.max(0, index - 6)
-  const slice = text.slice(start, index + raw.length + 12)
-  if (/\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/.test(slice)) return true
-  if (/\b20\d{2}-\d{2}-\d{2}\b/.test(slice)) return true
+const SLASH_DATE = /\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/g
+const ISO_DATE = /\b20\d{2}-\d{2}-\d{2}\b/g
+
+function dateSpansInText(text: string): Array<{ start: number; end: number }> {
+  const spans: Array<{ start: number; end: number }> = []
+  for (const re of [SLASH_DATE, ISO_DATE]) {
+    re.lastIndex = 0
+    for (const m of text.matchAll(re)) {
+      if (m.index !== undefined) {
+        spans.push({ start: m.index, end: m.index + m[0].length })
+      }
+    }
+  }
+  return spans
+}
+
+/** True only when the candidate digits are part of a date token, not merely next to one. */
+function candidateOverlapsDate(text: string, index: number, raw: string): boolean {
+  const candStart = index
+  const candEnd = index + raw.length
+  for (const { start, end } of dateSpansInText(text)) {
+    if (candStart < end && candEnd > start) return true
+  }
   return false
 }
 
@@ -154,7 +172,7 @@ function pushCandidate(
   if (looksLikeCardContext(text, index)) return
   if (looksLikeDateSlash(text, index, matched)) return
   if (insideIsoDate(text, index, matched)) return
-  if (looksLikeStandaloneDate(text, index, matched)) return
+  if (candidateOverlapsDate(text, index, matched)) return
   if (
     Number.isInteger(amount) &&
     looksLikeYear(amount) &&
@@ -320,7 +338,7 @@ export function scrubAmountPhrasesFromText(text: string, amountMatch: AmountMatc
     .replace(/\b\d{1,4}\s+dollars?\b/gi, " ")
     .replace(/\b\d{1,4}\s+bucks?\b/gi, " ")
     .replace(/\b[\d,]+\.\d{1,2}\b/g, " ")
-    .replace(/\b[\d,]{1,7}\b(?=\s*$)/g, " ")
+    .replace(/(?<![#\/-])(?<!\d\/)(?<!\d-)\b[\d,]{1,7}\b(?=\s*$)/g, " ")
     .replace(/\s+/g, " ")
     .trim()
 }

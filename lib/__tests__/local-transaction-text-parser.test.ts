@@ -48,11 +48,55 @@ describe("parseLocalTransactionText — bank alerts", () => {
     expect(out?.payee.toLowerCase()).toBe("payroll acme")
     expect(out?.date).toBe("2026-12-24")
   })
+
+  it("parses 7-Eleven purchase with slash date beside amount", () => {
+    const out = parseLocalTransactionText(
+      "Debit card purchase of $4.50 at 7-ELEVEN 12/22/2026",
+    )
+    expect(out?.amount).toBe(4.5)
+    expect(out?.payee.toLowerCase()).toBe("7-eleven")
+    expect(out?.date).toBe("2026-12-22")
+  })
+
+  it("parses Apple bill with card number and slash date", () => {
+    const out = parseLocalTransactionText(
+      "Card 4321 purchase $9.99 APPLE.COM/BILL 12/23/2026",
+    )
+    expect(out?.amount).toBe(9.99)
+    expect(out?.payee.toLowerCase()).toBe("apple.com/bill")
+    expect(out?.date).toBe("2026-12-23")
+  })
+
+  it("strips leading to from payment autopay merchant", () => {
+    const out = parseLocalTransactionText(
+      "Payment of $150.00 to CHASE CREDIT CRD AUTOPAY",
+    )
+    expect(out?.amount).toBe(150)
+    expect(out?.payee.toLowerCase()).not.toMatch(/^\s*to\b/)
+    expect(["chase credit crd autopay", "credit crd autopay"]).toContain(
+      out?.payee.toLowerCase(),
+    )
+  })
+
+  it("parses trader joes with store number without hash tail", () => {
+    const out = parseLocalTransactionText(
+      "Purchase of $15.00 at TRADER JOE'S #123 pending",
+    )
+    expect(out?.amount).toBe(15)
+    expect(out?.payee.toLowerCase()).toBe("trader joe's")
+  })
 })
 
 describe("extractPayeeFromText", () => {
   it("strips embedded slash dates from merchant-only alerts", () => {
     expect(extractPayeeFromText("7-ELEVEN 12/22/2026", 4.5)?.toLowerCase()).toBe("7-eleven")
+  })
+
+  it("parses merchant when amount and slash date are both present", () => {
+    expect(
+      parseLocalTransactionText("7-ELEVEN $4.50 12/22/2026")?.payee.toLowerCase(),
+    ).toBe("7-eleven")
+    expect(parseLocalTransactionText("7-ELEVEN $4.50 12/22/2026")?.amount).toBe(4.5)
   })
 })
 

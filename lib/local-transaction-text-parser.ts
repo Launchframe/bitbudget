@@ -96,7 +96,7 @@ function stripPayeeDates(raw: string): string {
 
 function cleanPayeeCandidate(raw: string): string {
   let s = raw.trim()
-  s = s.replace(/^\s*(?:at|by|from)\s+/i, "")
+  s = s.replace(/^\s*(?:at|by|from|to)\s+/i, "")
   s = s.replace(/\b(?:your|account|was)\b/gi, " ")
   s = s.replace(/\s+/g, " ")
   s = s.replace(/[|•·]+/g, " ")
@@ -115,7 +115,7 @@ function cleanPayeeCandidate(raw: string): string {
 }
 
 const PAYEE_TAIL =
-  /(?:\s+on\s+\d{1,2}\/|\s+for\s+\$|\s+posted\b|\s+pending\b|\s+authorized\b|\s*$)/i
+  /(?:\s+on\s+(?:\d{1,2}\/|20\d{2}-\d{2}-\d{2})\b|\s+for\s+\$|\s+posted\b|\s+pending\b|\s+authorized\b|\s*$)/i
 
 const PAYEE_PATTERNS: RegExp[] = [
   /\bcredited\s+.*?\s+by\s+(.+)/i,
@@ -124,7 +124,7 @@ const PAYEE_PATTERNS: RegExp[] = [
   /\bspent\s+(?:\$?[\d,.]+\s+)?at\s+(.+)/i,
   /\bat\s+(.+)/i,
   /\bpurchase\s+\$[\d,.]+\s+(.+)/i,
-  /\$\s*[\d,.]+\s+(?!by\s)(?!from\s)(.+)/i,
+  /\$\s*[\d,.]+\s+(?!by\s)(?!from\s)(?!on\s+(?:\d{1,2}\/|20\d{2}-))(.+)/i,
   /\bmerchant\s*:?\s*(.+)/i,
   /\bto\s+(.+)/i,
 ]
