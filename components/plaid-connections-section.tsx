@@ -16,8 +16,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import {
+  decryptPlaidAccountFields,
+  decryptPlaidInstitutionTitle,
   formatPlaidAccountLabel,
-  formatPlaidInstitutionTitle,
 } from "@/lib/plaid-connection-labels"
 
 interface PlaidConnectionAccount {
@@ -43,7 +44,7 @@ export function PlaidConnectionsSection({
   canConnect,
   connectAlign = "end",
 }: PlaidConnectionsSectionProps) {
-  const { refreshData } = useApp()
+  const { refreshData, getPrivacySecretKey } = useApp()
   const [items, setItems] = useState<PlaidConnectionItem[]>([])
   const [loadingItems, setLoadingItems] = useState(true)
   const [successPayload, setSuccessPayload] = useState<PlaidConnectSuccessPayload | null>(null)
@@ -117,8 +118,10 @@ export function PlaidConnectionsSection({
         ? "items-start"
         : "items-stretch sm:items-end"
 
+  const secretKey = getPrivacySecretKey()
+
   const connectionCards = items.map((item) => {
-    const title = formatPlaidInstitutionTitle(item.institutionName)
+    const title = decryptPlaidInstitutionTitle(item.institutionName, secretKey)
     const isDisconnecting = disconnectingId === item.id
     return (
       <div key={item.id} className="rounded-xl border border-[#333] bg-[#141414] p-4">
@@ -130,7 +133,9 @@ export function PlaidConnectionsSection({
             </div>
             <ul className="space-y-1 pl-6 text-sm text-muted-foreground">
               {item.accounts.map((account) => (
-                <li key={account.id}>{formatPlaidAccountLabel(account)}</li>
+                <li key={account.id}>
+                  {formatPlaidAccountLabel(decryptPlaidAccountFields(account, secretKey))}
+                </li>
               ))}
             </ul>
           </div>
@@ -204,7 +209,8 @@ export function PlaidConnectionsSection({
         <AlertDialogContent className="border-[#1F1F1F] bg-[#0D0D0D] text-foreground">
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Disconnect {formatPlaidInstitutionTitle(disconnectTarget?.institutionName ?? null)}?
+              Disconnect{" "}
+              {decryptPlaidInstitutionTitle(disconnectTarget?.institutionName ?? null, secretKey)}?
             </AlertDialogTitle>
             <AlertDialogDescription className="text-muted-foreground">
               Transactions already imported will stay in BitBudget. New transactions from this bank

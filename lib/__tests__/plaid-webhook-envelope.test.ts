@@ -29,6 +29,7 @@ vi.mock("@/lib/db", () => ({
       create: vi.fn(),
       delete: vi.fn(),
     },
+    user: { findUnique: vi.fn() },
   },
 }))
 
@@ -57,12 +58,14 @@ describe("Plaid webhook envelope routing", () => {
     findUnique.mockResolvedValue({
       id: "item-db",
       plaidItemId: "item_plaid",
-      accessToken: "access",
+      accessToken: "access-plain",
       transactionsSyncCursor: null,
       user: { id: "user-1" },
     })
     const createClaim = prisma.plaidImportedTransaction.create as ReturnType<typeof vi.fn>
     createClaim.mockResolvedValue({ id: "claim-1" })
+    const findUser = prisma.user.findUnique as ReturnType<typeof vi.fn>
+    findUser.mockResolvedValue({ privacyTier: "standard" })
     const updateItem = prisma.plaidItem.update as ReturnType<typeof vi.fn>
     updateItem.mockResolvedValue({})
 
