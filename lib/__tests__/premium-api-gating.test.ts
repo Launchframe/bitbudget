@@ -4,7 +4,21 @@ import { NextRequest } from "next/server"
 const authMock = vi.fn()
 const requirePremiumOrTrialMock = vi.fn()
 const requirePremiumMock = vi.fn()
+const prismaMock = vi.hoisted(() => ({
+  envelope: { findMany: vi.fn().mockResolvedValue([]) },
+  user: { findUnique: vi.fn().mockResolvedValue({ thirdPartyAiReceiptParsingEnabled: true }) },
+}))
+const userAllowsThirdPartyAiMock = vi.hoisted(() => vi.fn().mockResolvedValue(true))
 
+vi.mock("@/lib/db", () => ({ prisma: prismaMock }))
+vi.mock("@/lib/envelope-matcher", () => ({
+  matchEnvelope: vi.fn().mockResolvedValue(null),
+}))
+vi.mock("@/lib/third-party-ai-policy", () => ({
+  userAllowsThirdPartyAiReceiptParsing: (...args: unknown[]) =>
+    userAllowsThirdPartyAiMock(...args),
+  THIRD_PARTY_AI_RECEIPT_BLOCKED_MESSAGE: "disabled",
+}))
 vi.mock("@/lib/auth", () => ({ auth: () => authMock() }))
 vi.mock("@/lib/subscription", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/subscription")>()
@@ -53,6 +67,8 @@ describe("Premium API route gating", () => {
     authMock.mockReset()
     requirePremiumOrTrialMock.mockReset()
     requirePremiumMock.mockReset()
+    prismaMock.envelope.findMany.mockResolvedValue([])
+    userAllowsThirdPartyAiMock.mockResolvedValue(true)
     delete process.env.OPENAI_API_KEY
   })
 

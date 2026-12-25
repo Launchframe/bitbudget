@@ -11,7 +11,7 @@ import { assertPremiumTrialInboxAllowed, requirePremiumOrTrial } from "@/lib/sub
 
 export const NOTIFICATION_FORWARD_SOURCE = "notification_forward"
 
-/** Max characters accepted in composed alert text (before OpenAI). */
+/** Max characters accepted in composed alert text. */
 export const NOTIFICATION_ALERT_TEXT_MAX_LEN = 8_000
 
 export interface NotificationIngestPayload {
@@ -85,32 +85,7 @@ export async function ingestNotificationAlert(
     idempotencyClaimed = true
   }
 
-  if (!process.env.OPENAI_API_KEY?.trim()) {
-    await releaseClaim()
-    return {
-      ok: false,
-      status: 503,
-      error: "Service unavailable",
-      message: "Alert parsing is not configured on this server.",
-    }
-  }
-
-  let parsed
-  try {
-    parsed = await parseBankAlertText(alertText)
-  } catch (err) {
-    await releaseClaim()
-    const message = err instanceof Error ? err.message : String(err)
-    if (message.includes("429") || message.includes("rate limit")) {
-      return {
-        ok: false,
-        status: 503,
-        error: "Rate limited",
-        message: "Alert parsing is temporarily rate-limited. Try again in a minute.",
-      }
-    }
-    return { ok: false, status: 422, error: "Could not parse alert", message }
-  }
+  const parsed = await parseBankAlertText(alertText)
 
   if (!parsed) {
     await releaseClaim()

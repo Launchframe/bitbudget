@@ -1,24 +1,16 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
-describe("parseBankAlertText rate limits", () => {
-  afterEach(() => {
+describe("parseBankAlertText — no third-party AI", () => {
+  it("never calls fetch even when OPENAI_API_KEY is set", async () => {
+    process.env.OPENAI_API_KEY = "test-key-should-not-be-used"
+    const fetchSpy = vi.fn()
+    vi.stubGlobal("fetch", fetchSpy)
+
+    const { parseBankAlertText } = await import("@/lib/bank-alert-parser")
+    await parseBankAlertText("Debit $1 at Store")
+    expect(fetchSpy).not.toHaveBeenCalled()
+
     vi.unstubAllGlobals()
     delete process.env.OPENAI_API_KEY
-  })
-
-  it("rethrows OpenAI 429 instead of returning null", async () => {
-    process.env.OPENAI_API_KEY = "test-key"
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: false,
-        status: 429,
-        json: async () => ({ error: { message: "rate limit" } }),
-      }),
-    )
-
-    vi.resetModules()
-    const { parseBankAlertText: parseFresh } = await import("@/lib/bank-alert-parser")
-    await expect(parseFresh("Debit $1 at Store")).rejects.toThrow(/429/)
   })
 })

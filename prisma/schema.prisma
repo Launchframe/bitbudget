@@ -43,6 +43,8 @@ model User {
   setupGuideShowOnDashboard Boolean   @default(true)
   btcDisplayUnit            String    @default("sats") // "sats" | "btc"
   opportunityCostEnabled    Boolean   @default(false)
+  /// Opt-in: send receipt images/text to third-party AI (OpenAI) for extraction. Off by default.
+  thirdPartyAiReceiptParsingEnabled Boolean @default(false)
   role                      String?   @default("user")
   publicKey                 String?
   receiptInboxToken         String?   @unique
