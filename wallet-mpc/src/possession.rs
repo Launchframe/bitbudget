@@ -1,6 +1,6 @@
 //! Proof of possession for a FROST participant share (used to gate share repair).
 
-use secp256k1::{Message, Secp256k1, SecretKey, XOnlyPublicKey, schnorr::Signature};
+use secp256k1::{Secp256k1, SecretKey, XOnlyPublicKey, schnorr::Signature};
 
 use crate::{Error, Participant, PublicPackage, Result, WalletShare};
 
@@ -10,7 +10,7 @@ fn participant_xonly(public: &PublicPackage, participant: Participant) -> Result
         .verifying_shares()
         .get(&participant.id())
         .ok_or(Error::Key)?;
-    let bytes = verifying.serialize();
+    let bytes = verifying.serialize()?;
     let xonly: [u8; 32] = match bytes.len() {
         32 => bytes.try_into().map_err(|_| Error::Key)?,
         33 if bytes[0] == 0x02 || bytes[0] == 0x03 => bytes[1..].try_into().map_err(|_| Error::Key)?,
@@ -26,11 +26,9 @@ pub fn sign_share_possession(share: &WalletShare, digest: &[u8; 32]) -> Result<[
     let sk_bytes = share.key.signing_share().serialize();
     let scalar: [u8; 32] = sk_bytes.as_slice().try_into().map_err(|_| Error::Transcript)?;
     let secp = Secp256k1::signing_only();
-    let sk = SecretKey::from_slice(&scalar).map_err(|_| Error::Key)?;
+    let sk = SecretKey::from_byte_array(scalar).map_err(|_| Error::Key)?;
     let kp = secp256k1::Keypair::from_secret_key(&secp, &sk);
-    Ok(secp
-        .sign_schnorr(&Message::from_digest(*digest), &kp)
-        .serialize())
+    Ok(secp.sign_schnorr_no_aux_rand(digest, &kp).to_byte_array())
 }
 
 pub fn verify_share_possession(
@@ -45,6 +43,6 @@ pub fn verify_share_possession(
     let key = participant_xonly(public, participant)?;
     let sig = Signature::from_byte_array(*signature);
     Secp256k1::verification_only()
-        .verify_schnorr(&sig, &Message::from_digest(*digest), &key)
+        .verify_schnorr(&sig, digest, &key)
         .map_err(|_| Error::Key)
 }

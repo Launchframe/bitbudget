@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react"
 import { KeyRound } from "lucide-react"
 import { armSpendPassphrase } from "@/lib/wallet/arm-spend-passphrase"
-import { WalletClientError, walletRequest } from "@/lib/wallet/client-http"
+import { walletClientErrorMessage } from "@/lib/wallet/client-error-message"
+import { walletRequest } from "@/lib/wallet/client-http"
 import type { WorkspaceWallet } from "@/components/wallet/wallet-workspace"
 
 const copy: Record<string, string> = {
@@ -13,6 +14,9 @@ const copy: Record<string, string> = {
   "passkey-encryption-unavailable": "Your passkey did not return the data needed to approve this.",
   "grant-rejected": "Approval expired. Try again.",
   "credential-rejected": "This device's passkey does not match the wallet.",
+  "passphrase-locked": "Too many wrong spending passphrase attempts.",
+  "challenge-rejected": "That approval expired or was already used. Try again.",
+  "share-c-rejected": "The co-signer could not verify the wallet share. Try again.",
 }
 
 function isTestNetwork(network: WorkspaceWallet["network"]): network is "signet" | "testnet4" | "regtest" {
@@ -63,8 +67,7 @@ export function SpendPassphraseCard({ wallet }: { wallet: WorkspaceWallet }) {
       setArmed(true)
       setMessage({ kind: "ok", text: "Saved. You'll enter this passphrase each time you send." })
     } catch (error) {
-      const code = error instanceof WalletClientError ? error.code : error instanceof Error ? error.message : ""
-      setMessage({ kind: "error", text: copy[code] ?? "Could not save the spending passphrase." })
+      setMessage({ kind: "error", text: walletClientErrorMessage(error, copy, "Could not save the spending passphrase.") })
     } finally {
       setBusy(false)
     }

@@ -11,6 +11,8 @@ import { openWalletCustodyStore } from "@/lib/wallet/wallet-idb"
 import type { CustodyBalance } from "@/lib/wallet/custody-sync"
 import type { CustodyLedgerSettings } from "@/lib/wallet/ledger-settings"
 import { deriveCustodyAddresses } from "@/lib/wallet/watch-source"
+import { walletClientErrorMessage } from "@/lib/wallet/client-error-message"
+import { WalletClientError } from "@/lib/wallet/client-http"
 import { SpendPlanError, chooseFeeRate, planSpend, type SpendPlan } from "@/lib/wallet/spend-builder"
 import type { SpendStage } from "@/lib/wallet/spend-session"
 import { cacheWalletAssets } from "@/lib/wallet-asset-cache"
@@ -40,6 +42,9 @@ const clientErrorCopy: Record<string, string> = {
   "wallet-service-unavailable": "Wallet service is unavailable right now.",
   "passphrase-required": "Set a spending passphrase under Security before sending.",
   "passphrase-rejected": "That spending passphrase didn't match. Nothing was sent.",
+  "passphrase-locked": "Too many wrong spending passphrase attempts.",
+  "challenge-rejected": "That approval step expired or was already used. Prepare the send again.",
+  "share-c-rejected": "The co-signer could not verify share recovery. Start the recovery challenge again.",
 }
 
 const evidenceErrorCopy: Record<string, string> = {
@@ -195,9 +200,9 @@ export function WalletSendPane({
       onSent()
     } catch (err) {
       if (!alive.current) return
-      const code = err instanceof Error ? err.message : ""
+      const code = err instanceof WalletClientError ? err.code : err instanceof Error ? err.message : ""
       const evidenceCode = err instanceof Error && err.name === "SpendEvidenceError" ? code.split(":")[0]! : ""
-      setSendError(evidenceErrorCopy[evidenceCode] ?? clientErrorCopy[code] ?? (err instanceof Error && err.message ? err.message : "Sending failed. Nothing was broadcast."))
+      setSendError(evidenceErrorCopy[evidenceCode] ?? walletClientErrorMessage(err, clientErrorCopy, "Sending failed. Nothing was broadcast."))
       setStage(null)
     } finally {
       key.fill(0)
