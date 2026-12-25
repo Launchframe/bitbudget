@@ -2,13 +2,23 @@
  * Client-side recovery bundle validation, checksum, optional passphrase wrap, and portable decrypt.
  */
 
-import { hexToUint8, uint8ToHex } from "@/lib/crypto"
 import { decryptClientPayload } from "@/lib/client-encrypted-payload"
-import { decryptFieldAsymmetric } from "@/lib/crypto"
+import {
+  decryptFieldAsymmetric,
+  hexToUint8,
+  looksLikeAsymmetricCiphertext,
+  toBuffer,
+  uint8ToHex,
+} from "@/lib/crypto"
 import {
   RECOVERY_EXPORT_FORMAT_VERSION,
   type RecoveryExportCategory,
 } from "@/lib/recovery-export-categories"
+import {
+  hydrateLoanFromApi,
+  hydrateRunwayPlanFromApi,
+  hydrateSaleFromApi,
+} from "@/lib/runway-api-client"
 import type { TransactionSecretPayload } from "@/lib/transaction-record-crypto"
 import { userUsesFullE2eeTransactions } from "@/lib/privacy-tier"
 
@@ -65,6 +75,33 @@ export interface PassphraseWrappedRecoveryExport {
 }
 
 export type RecoveryBundleChecksumInput = Omit<RecoveryBundleEnvelope, "checksum">
+
+export type PortableDecryptOutput = RecoveryBundleData
+
+function cloneJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
+function decryptMaybeAsymmetricField(
+  value: unknown,
+  secretKey: Uint8Array,
+): unknown {
+  if (typeof value !== "string" || value === "") {
+    return value ?? null
+  }
+  if (!looksLikeAsymmetricCiphertext(value)) {
+    return value
+  }
+  return decryptFieldAsymmetric(value, secretKey)
+}
+
+function mapRecordArray(
+  rows: unknown[] | undefined,
+  mapper: (row: Record<string, unknown>) => Record<string, unknown>,
+): Record<string, unknown>[] | undefined {
+  if (rows === undefined) return undefined
+  return rows.map((row) => mapper(row as Record<string, unknown>))
+}
 
 export function recoveryBundleChecksumPayload(
   envelope: RecoveryBundleChecksumInput,
@@ -134,23 +171,25 @@ function validateExportPassphrase(password: string): void {
   }
 }
 
-function wrapAad(envelope: Omit<PassphraseWrappedRecoveryExport, "ciphertextHex">): Uint8Array {
-  return new TextEncoder().encode(
-    JSON.stringify([
-      "bitbudget-recovery-bundle",
-      envelope.formatVersion,
-      envelope.kind,
-      envelope.algorithm,
-      envelope.kdf,
-      envelope.ivHex,
-    ]),
+function wrapAad(envelope: Omit<PassphraseWrappedRecoveryExport, "ciphertextHex">): ArrayBuffer {
+  return toBuffer(
+    new TextEncoder().encode(
+      JSON.stringify([
+        "bitbudget-recovery-bundle",
+        envelope.formatVersion,
+        envelope.kind,
+        envelope.algorithm,
+        envelope.kdf,
+        envelope.ivHex,
+      ]),
+    ),
   )
 }
 
 async function deriveWrapKey(password: string, saltHex: string): Promise<CryptoKey> {
   const passwordBytes = new TextEncoder().encode(password)
   try {
-    const material = await crypto.subtle.importKey("raw", passwordBytes, "PBKDF2", false, [
+    const material = await crypto.subtle.importKey("raw", toBuffer(passwordBytes), "PBKDF2", false, [
       "deriveKey",
     ])
     return await crypto.subtle.deriveKey(
@@ -158,7 +197,7 @@ async function deriveWrapKey(password: string, saltHex: string): Promise<CryptoK
         name: "PBKDF2",
         hash: "SHA-256",
         iterations: RECOVERY_BUNDLE_PBKDF2_ITERATIONS,
-        salt: hexToUint8(saltHex),
+        salt: toBuffer(hexToUint8(saltHex)),
       },
       material,
       { name: "AES-GCM", length: 256 },
@@ -195,7 +234,7 @@ export async function createPassphraseWrappedRecoveryExport(
   const plaintext = new TextEncoder().encode(JSON.stringify(bundle))
   const key = await deriveWrapKey(password, saltHex)
   const ciphertext = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv, additionalData: wrapAad(envelope) },
+    { name: "AES-GCM", iv: toBuffer(iv), additionalData: wrapAad(envelope) },
     key,
     plaintext,
   )
@@ -214,19 +253,14 @@ export async function unwrapPassphraseWrappedRecoveryExport(
   const plain = await crypto.subtle.decrypt(
     {
       name: "AES-GCM",
-      iv: hexToUint8(wrapped.ivHex),
+      iv: toBuffer(hexToUint8(wrapped.ivHex)),
       additionalData: wrapAad(wrapped),
     },
     key,
-    hexToUint8(wrapped.ciphertextHex),
+    toBuffer(hexToUint8(wrapped.ciphertextHex)),
   )
   const parsed = JSON.parse(new TextDecoder().decode(plain)) as unknown
   return validateRecoveryBundleEnvelope(parsed)
-}
-
-type PortableDecryptOutput = {
-  transactions?: Array<Record<string, unknown>>
-  pending_transactions?: Array<Record<string, unknown>>
 }
 
 export async function decryptPortableRecoveryData(
@@ -236,53 +270,81 @@ export async function decryptPortableRecoveryData(
   await validateRecoveryBundleEnvelope(bundle)
   const fullE2ee = userUsesFullE2eeTransactions(bundle.privacyTier)
   const out: PortableDecryptOutput = {}
+  const { data } = bundle
 
-  if (bundle.data.transactions?.length) {
-    out.transactions = bundle.data.transactions.map((row) => {
+  out.transactions = mapRecordArray(data.transactions, (r) => {
+    if (fullE2ee) {
+      const payload = decryptClientPayload<TransactionSecretPayload>(
+        String(r.encryptedPayload),
+        secretKey,
+      )
+      return { id: r.id, encryptionVersion: r.encryptionVersion, ...payload }
+    }
+    return {
+      ...r,
+      payee: decryptMaybeAsymmetricField(r.payee, secretKey),
+      notes: decryptMaybeAsymmetricField(r.notes, secretKey),
+    }
+  })
+
+  out.pending_transactions = mapRecordArray(data.pending_transactions, (r) => {
+    if (fullE2ee) {
+      const payload = decryptClientPayload<Record<string, unknown>>(
+        String(r.encryptedPayload),
+        secretKey,
+      )
+      return { id: r.id, ...payload }
+    }
+    return {
+      ...r,
+      payee: decryptMaybeAsymmetricField(r.payee, secretKey),
+      notes: decryptMaybeAsymmetricField(r.notes, secretKey),
+    }
+  })
+
+  if (data.budgeting) {
+    const budgeting = cloneJson(data.budgeting)
+    budgeting.recurringTransactions = (budgeting.recurringTransactions ?? []).map((row) => {
       const r = row as Record<string, unknown>
-      if (fullE2ee) {
-        const payload = decryptClientPayload<TransactionSecretPayload>(
-          String(r.encryptedPayload),
-          secretKey,
-        )
-        return { id: r.id, encryptionVersion: r.encryptionVersion, ...payload }
-      }
       return {
         ...r,
-        payee:
-          typeof r.payee === "string"
-            ? decryptFieldAsymmetric(r.payee, secretKey)
-            : r.payee,
-        notes:
-          typeof r.notes === "string" && r.notes
-            ? decryptFieldAsymmetric(r.notes, secretKey)
-            : r.notes ?? null,
+        payee: decryptMaybeAsymmetricField(r.payee, secretKey),
+        notes: decryptMaybeAsymmetricField(r.notes, secretKey),
       }
     })
+    out.budgeting = budgeting
   }
 
-  if (bundle.data.pending_transactions?.length) {
-    out.pending_transactions = bundle.data.pending_transactions.map((row) => {
+  if (data.aliases_shortcuts) {
+    out.aliases_shortcuts = cloneJson(data.aliases_shortcuts)
+  }
+
+  if (data.runway) {
+    const runway = cloneJson(data.runway)
+    if (runway.runwayPlan) {
+      runway.runwayPlan = hydrateRunwayPlanFromApi(
+        runway.runwayPlan as Parameters<typeof hydrateRunwayPlanFromApi>[0],
+        secretKey,
+      )
+    }
+    runway.btcLoans = (runway.btcLoans ?? []).map((row) =>
+      hydrateLoanFromApi(row as Parameters<typeof hydrateLoanFromApi>[0], secretKey),
+    )
+    runway.pendingBtcSales = (runway.pendingBtcSales ?? []).map((row) =>
+      hydrateSaleFromApi(row as Parameters<typeof hydrateSaleFromApi>[0], secretKey),
+    )
+    runway.runwayJournalEntries = (runway.runwayJournalEntries ?? []).map((row) => {
       const r = row as Record<string, unknown>
-      if (fullE2ee) {
-        const payload = decryptClientPayload<Record<string, unknown>>(
-          String(r.encryptedPayload),
-          secretKey,
-        )
-        return { id: r.id, ...payload }
-      }
       return {
         ...r,
-        payee:
-          typeof r.payee === "string"
-            ? decryptFieldAsymmetric(r.payee, secretKey)
-            : r.payee,
-        notes:
-          typeof r.notes === "string" && r.notes
-            ? decryptFieldAsymmetric(r.notes, secretKey)
-            : r.notes ?? null,
+        encryptedBody: decryptMaybeAsymmetricField(r.encryptedBody, secretKey),
       }
     })
+    out.runway = runway
+  }
+
+  if (data.connected_banks) {
+    out.connected_banks = cloneJson(data.connected_banks)
   }
 
   return out

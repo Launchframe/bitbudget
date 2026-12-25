@@ -123,4 +123,95 @@ describe("recovery-export bundle utilities", () => {
       date: "2026-01-15",
     })
   })
+
+  it("decryptPortableRecoveryData preserves every selected category in output", async () => {
+    const { RECOVERY_EXPORT_CATEGORIES } = await import("@/lib/recovery-export-categories")
+    const bundle = await sampleBundle({
+      categories: [...RECOVERY_EXPORT_CATEGORIES],
+      counts: Object.fromEntries(RECOVERY_EXPORT_CATEGORIES.map((c) => [c, 1])) as never,
+      data: {
+        transactions: [],
+        pending_transactions: [],
+        budgeting: {
+          envelopes: [{ id: "e1", name: "Groceries" }],
+          tags: [{ id: "tag1", name: "food" }],
+          recurringTransactions: [],
+          savingsGoals: [],
+          envelopeFundingBatches: [],
+          recurringFundingRules: [],
+        },
+        aliases_shortcuts: {
+          payeeDisplayAliases: [{ id: "a1", canonicalPayee: "Walmart" }],
+          transactionShortcuts: [],
+        },
+        runway: {
+          runwayPlan: { id: "rp1", phase: "buildup" },
+          btcLoans: [],
+          pendingBtcSales: [],
+          runwayJournalEntries: [],
+        },
+        connected_banks: {
+          plaidItems: [{ id: "pi1", institutionName: "Insecure Bank", accounts: [] }],
+        },
+      },
+    })
+    bundle.checksum = await computeRecoveryBundleChecksum({
+      formatVersion: bundle.formatVersion,
+      privacyTier: bundle.privacyTier,
+      exportedAt: bundle.exportedAt,
+      categories: bundle.categories,
+      counts: bundle.counts,
+      data: bundle.data,
+    })
+
+    const { deriveAsymmetricSeed, generateKeyPairFromSeed } = await import("@/lib/crypto")
+    const seed = await deriveAsymmetricSeed("recovery-all-cats", "salt")
+    const { secretKey } = generateKeyPairFromSeed(seed)
+
+    const decrypted = await decryptPortableRecoveryData(bundle, secretKey)
+    expect(decrypted.budgeting?.envelopes).toHaveLength(1)
+    expect(decrypted.aliases_shortcuts?.payeeDisplayAliases).toHaveLength(1)
+    expect(decrypted.runway?.runwayPlan).toMatchObject({ phase: "buildup" })
+    expect(decrypted.connected_banks?.plaidItems?.[0]).toMatchObject({
+      institutionName: "Insecure Bank",
+    })
+    expect(decrypted.transactions).toEqual([])
+    expect(decrypted.pending_transactions).toEqual([])
+  })
+
+  it("decrypts mixed plaintext and ciphertext standard-tier payees without throwing", async () => {
+    const { deriveAsymmetricSeed, encryptFieldAsymmetric, generateKeyPairFromSeed } = await import(
+      "@/lib/crypto",
+    )
+    const seed = await deriveAsymmetricSeed("recovery-mixed-payee", "salt")
+    const { publicKey, secretKey } = generateKeyPairFromSeed(seed)
+    const encPayee = encryptFieldAsymmetric("Encrypted Shop", publicKey)
+
+    const bundle = await sampleBundle({
+      privacyTier: "standard",
+      categories: ["transactions", "pending_transactions"],
+      data: {
+        transactions: [
+          { id: "t-plain", payee: "Plaintext Plaid Payee", amount: 1, type: "expense" },
+          { id: "t-enc", payee: encPayee, amount: 2, type: "expense", notes: null },
+        ],
+        pending_transactions: [
+          { id: "p-plain", payee: "Plain Pending", amount: 3 },
+        ],
+      },
+    })
+    bundle.checksum = await computeRecoveryBundleChecksum({
+      formatVersion: bundle.formatVersion,
+      privacyTier: bundle.privacyTier,
+      exportedAt: bundle.exportedAt,
+      categories: bundle.categories,
+      counts: bundle.counts,
+      data: bundle.data,
+    })
+
+    const decrypted = await decryptPortableRecoveryData(bundle, secretKey)
+    expect(decrypted.transactions?.[0]).toMatchObject({ payee: "Plaintext Plaid Payee" })
+    expect(decrypted.transactions?.[1]).toMatchObject({ payee: "Encrypted Shop" })
+    expect(decrypted.pending_transactions?.[0]).toMatchObject({ payee: "Plain Pending" })
+  })
 })

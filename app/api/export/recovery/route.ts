@@ -30,15 +30,23 @@ export async function POST(request: Request) {
       userId: session.user.id,
       categories: parsed,
     })
-    return NextResponse.json(bundle)
+    return NextResponse.json(bundle, {
+      headers: { "Cache-Control": "private, no-store" },
+    })
   } catch (err) {
     const message = err instanceof Error ? err.message : "Export failed"
     if (message === "User not found") {
       return NextResponse.json({ error: message }, { status: 404 })
     }
     if (message.startsWith("Recovery export would leak")) {
-      return NextResponse.json({ error: "Export blocked for security" }, { status: 500 })
+      return NextResponse.json(
+        { error: "Export blocked for security" },
+        { status: 500, headers: { "Cache-Control": "private, no-store" } },
+      )
     }
-    return NextResponse.json({ error: message }, { status: 500 })
+    return NextResponse.json(
+      { error: "Export failed" },
+      { status: 500, headers: { "Cache-Control": "private, no-store" } },
+    )
   }
 }

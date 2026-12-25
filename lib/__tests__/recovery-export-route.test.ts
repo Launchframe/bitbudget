@@ -84,6 +84,11 @@ describe("POST /api/export/recovery", () => {
     expect(res.status).toBe(401)
   })
 
+  it("sets Cache-Control private no-store on success", async () => {
+    const res = await POST(postRequest({ categories: ["connected_banks"] }))
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store")
+  })
+
   it("exports only requested categories", async () => {
     const res = await POST(postRequest({ categories: ["connected_banks"] }))
     expect(res.status).toBe(200)
@@ -136,6 +141,21 @@ describe("POST /api/export/recovery", () => {
     expect(prisma.encryptedTransaction.findMany).toHaveBeenCalled()
     expect(prisma.transaction.findMany).not.toHaveBeenCalled()
     expect(prisma.pendingTransaction.findMany).not.toHaveBeenCalled()
+  })
+
+  it("does not block export when institution name contains nsec substring", async () => {
+    vi.mocked(prisma.plaidItem.findMany).mockResolvedValue([
+      {
+        id: "pi1",
+        plaidItemId: "plaid_item_1",
+        institutionName: "Insecure Bank",
+        consentTimestamp: new Date("2026-01-01T00:00:00.000Z"),
+        createdAt: new Date("2026-01-01T00:00:00.000Z"),
+        accounts: [],
+      },
+    ] as never)
+    const res = await POST(postRequest({ categories: ["connected_banks"] }))
+    expect(res.status).toBe(200)
   })
 
   it("never includes access tokens, oauth tokens, or privacy key material in export JSON", async () => {

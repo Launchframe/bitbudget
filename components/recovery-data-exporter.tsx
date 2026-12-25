@@ -17,8 +17,7 @@ import {
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
-import { buildTransactionsCsv, type TransactionExportRow } from "@/lib/transaction-export"
-import { formatUsdPrecise } from "@/lib/data"
+import { buildDecryptedPortableDownload } from "@/lib/recovery-export-portable"
 
 function downloadBlob(filename: string, contents: string, mime: string) {
   const blob = new Blob([contents], { type: mime })
@@ -111,6 +110,7 @@ export function RecoveryDataExporter() {
       setError(e instanceof Error ? e.message : "Export failed")
     } finally {
       setBusy(false)
+      setExportPassphrase("")
     }
   }, [exportPassphrase, fetchBundle, passphraseEnabled])
 
@@ -127,44 +127,21 @@ export function RecoveryDataExporter() {
       const bundle = await fetchBundle()
       const decrypted = await decryptPortableRecoveryData(bundle, secretKey)
       const stamp = stampDate()
-      if (decryptedFormat === "csv" && decrypted.transactions?.length) {
-        const envelopes = bundle.data.budgeting?.envelopes ?? []
-        const envelopeNameById = new Map(
-          envelopes.map((row) => {
-            const r = row as { id: string; name: string }
-            return [r.id, r.name] as const
-          }),
-        )
-        const rows: TransactionExportRow[] = decrypted.transactions.map((t) => {
-          const envelopeId = String(t.envelopeId ?? "")
-          const tags = Array.isArray(t.tags)
-            ? (t.tags as string[]).join("; ")
-            : typeof t.tags === "string"
-              ? t.tags
-              : ""
-          return {
-            type: String(t.type ?? ""),
-            date: String(t.date ?? "").slice(0, 10),
-            payee: String(t.payee ?? ""),
-            amountFormatted: formatUsdPrecise(Number(t.amount ?? 0)),
-            notes: String(t.notes ?? ""),
-            envelopeName: envelopeNameById.get(envelopeId) ?? "",
-            tags,
-          }
-        })
-        downloadBlob(
-          `bitbudget-recovery-decrypted-${stamp}.csv`,
-          buildTransactionsCsv(rows),
-          "text/csv",
-        )
-      } else {
-        downloadJson(`bitbudget-recovery-decrypted-${stamp}.json`, {
-          exportedAt: bundle.exportedAt,
-          privacyTier: bundle.privacyTier,
-          categories: bundle.categories,
-          data: decrypted,
-        })
-      }
+      const envelopes = bundle.data.budgeting?.envelopes ?? []
+      const envelopeNameById = new Map(
+        envelopes.map((row) => {
+          const r = row as { id: string; name: string }
+          return [r.id, r.name] as const
+        }),
+      )
+      const download = buildDecryptedPortableDownload({
+        format: decryptedFormat,
+        stamp,
+        bundle,
+        decrypted,
+        envelopeNameById,
+      })
+      downloadBlob(download.filename, download.body, download.mime)
     } catch (e) {
       setError(e instanceof Error ? e.message : "Decrypted export failed")
     } finally {
