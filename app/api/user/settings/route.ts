@@ -54,6 +54,7 @@ type UserSettingsPutBody = Partial<{
   setupGuideSnoozedUntil: string | null
   setupGuideDismissed: boolean
   setupGuideShowOnDashboard: boolean
+  thirdPartyAiReceiptParsingEnabled: boolean
 }>
 
 const ALLOWED_PAY_CADENCES = new Set([
@@ -98,6 +99,7 @@ const ALLOWED_SETTINGS_PUT_FIELDS = [
   "setupGuideSnoozedUntil",
   "setupGuideDismissed",
   "setupGuideShowOnDashboard",
+  "thirdPartyAiReceiptParsingEnabled",
 ] as const satisfies readonly (keyof UserSettingsPutBody)[]
 
 const userSettingsSelect = {
@@ -119,6 +121,7 @@ const userSettingsSelect = {
   setupGuideShowOnDashboard: true,
   btcDisplayUnit: true,
   opportunityCostEnabled: true,
+  thirdPartyAiReceiptParsingEnabled: true,
   nostrPubkey: true,
   encryptedPrivacyKey: true,
   privacyKeySalt: true,
@@ -550,6 +553,7 @@ export async function PUT(req: NextRequest) {
       setupGuideShowOnDashboard: true,
       btcDisplayUnit: true,
       opportunityCostEnabled: true,
+      thirdPartyAiReceiptParsingEnabled: true,
       receiptInboxToken: true,
       name: true,
       nostrDmEnabled: true,

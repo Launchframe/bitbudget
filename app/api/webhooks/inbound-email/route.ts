@@ -12,6 +12,10 @@ import {
 import { assertPremiumTrialInboxAllowed, requirePremiumOrTrial } from "@/lib/subscription"
 import { encryptFieldForUser } from "@/lib/server-encrypt"
 import { tryParseStatementCsv } from "@/lib/statement-csv"
+import {
+  THIRD_PARTY_AI_RECEIPT_BLOCKED_MESSAGE,
+  userAllowsThirdPartyAiReceiptParsing,
+} from "@/lib/third-party-ai-policy"
 
 const publicKeyEnv = process.env.SENDGRID_INBOUND_WEBHOOK_PUBLIC_KEY
 
@@ -181,6 +185,13 @@ export async function POST(req: NextRequest) {
     // No statement attachment found — require text body for receipt parsing
     if (!text) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 })
+    }
+
+    if (!(await userAllowsThirdPartyAiReceiptParsing(user.id))) {
+      return NextResponse.json(
+        { error: THIRD_PARTY_AI_RECEIPT_BLOCKED_MESSAGE },
+        { status: 403 },
+      )
     }
 
     let parsed

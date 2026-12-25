@@ -142,6 +142,18 @@ export default function PrivacyPolicyPage() {
               financial account connectivity, optional email scanning, push notifications, and aggregate
               analytics. These providers may process the data needed to perform their services for BitBudget.
             </p>
+            <p>
+              <strong>Third-party AI (off by default).</strong> Voice entry, bank notification forwarding, and
+              SMS alert handling are parsed on our servers using deterministic local logic only — your envelope
+              names, transcripts, and alert text are not sent to OpenAI or other third-party AI providers for
+              those features.
+            </p>
+            <p>
+              Optional receipt scanning and receipt email forwarding can send receipt images or extracted receipt
+              text to OpenAI for merchant, amount, and date extraction. This is disabled until you turn on{" "}
+              <em>Third-party AI receipt parsing</em> in Settings → Integrations. We do not enable it automatically,
+              and you can leave it off to avoid sending receipt content to a third-party AI provider.
+            </p>
           </PolicySection>
 
           <PolicySection title="Your choices">

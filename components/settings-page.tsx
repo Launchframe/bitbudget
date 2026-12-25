@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useState, useRef, useEffect, useCallback, useMemo } from "react"
 import { useApp } from "@/lib/app-context"
 import {
@@ -180,6 +181,8 @@ export function SettingsPage() {
   const [newTagName, setNewTagName] = useState("")
   const [tagActionInProgress, setTagActionInProgress] = useState(false)
   const [copiedReceiptAddress, setCopiedReceiptAddress] = useState(false)
+  const [thirdPartyAiReceiptParsing, setThirdPartyAiReceiptParsing] = useState(false)
+  const [thirdPartyAiReceiptLoading, setThirdPartyAiReceiptLoading] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const handleImportError = useCallback((error: string) => {
     setImportResult({ success: false, error })
@@ -274,6 +277,46 @@ export function SettingsPage() {
       cancelled = true
     }
   }, [hasPremiumFeatures, receiptInboxRetryKey])
+
+  useEffect(() => {
+    if (!hasPremiumFeatures) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const res = await fetch("/api/user/settings")
+        if (!res.ok) return
+        const data = (await res.json()) as { thirdPartyAiReceiptParsingEnabled?: boolean }
+        if (!cancelled) {
+          setThirdPartyAiReceiptParsing(data.thirdPartyAiReceiptParsingEnabled === true)
+        }
+      } catch {
+        /* ignore */
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [hasPremiumFeatures])
+
+  const setThirdPartyAiReceiptParsingEnabled = useCallback(async (enabled: boolean) => {
+    setThirdPartyAiReceiptParsing(enabled)
+    setThirdPartyAiReceiptLoading(true)
+    try {
+      const res = await fetch("/api/user/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ thirdPartyAiReceiptParsingEnabled: enabled }),
+      })
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(data.error ?? `Failed to update setting (${res.status})`)
+      }
+    } catch {
+      setThirdPartyAiReceiptParsing(!enabled)
+    } finally {
+      setThirdPartyAiReceiptLoading(false)
+    }
+  }, [])
 
   async function handleClearAll() {
     if (!confirmDelete) {
@@ -681,6 +724,42 @@ export function SettingsPage() {
             </div>
           </div>
         )}
+      </div>
+
+      <div className="p-6 bg-[#0D0D0D] rounded-2xl">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="p-2 rounded-lg bg-[#A855F7]/10">
+            <Shield className="h-5 w-5 text-[#A855F7]" />
+          </div>
+          <h3 className="text-lg font-semibold text-foreground">Third-party AI receipt parsing</h3>
+        </div>
+        <p className="text-sm text-muted-foreground mb-4">
+          Off by default. When enabled, receipt photos and forwarded receipt emails may be sent to OpenAI to
+          extract merchant, amount, and date. Voice entry and bank/SMS alerts always use local parsing only — see{" "}
+          <Link href="/privacy" className="text-[#F7931A] hover:underline">
+            Privacy Policy
+          </Link>
+          .
+        </p>
+        <div className="flex items-center justify-between gap-4 rounded-xl border border-[#333] bg-[#1A1A1A] px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium text-foreground">Send receipts to OpenAI</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              {thirdPartyAiReceiptParsing
+                ? "Receipt scan and inbox forwarding may use OpenAI when you use those features."
+                : "Receipt scan and inbox forwarding will not call third-party AI until you enable this."}
+            </p>
+          </div>
+          <Switch
+            checked={thirdPartyAiReceiptParsing}
+            disabled={!hasPremiumFeatures || thirdPartyAiReceiptLoading}
+            onCheckedChange={v => void setThirdPartyAiReceiptParsingEnabled(v)}
+            aria-label="Enable third-party AI receipt parsing"
+          />
+        </div>
+        {!hasPremiumFeatures ? (
+          <p className="text-xs text-muted-foreground mt-3">Premium is required for receipt scan and inbox.</p>
+        ) : null}
       </div>
 
       {/* Connections — visible on all plans; free tier opens upgrade flow */}

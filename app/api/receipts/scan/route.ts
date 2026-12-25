@@ -13,6 +13,10 @@ import {
   resolveReceiptFileKind,
 } from "@/lib/receipt-scan-validate"
 import { isFoldStatementText, parseFoldPdfText } from "@/lib/fold-pdf-parser"
+import {
+  THIRD_PARTY_AI_RECEIPT_BLOCKED_MESSAGE,
+  userAllowsThirdPartyAiReceiptParsing,
+} from "@/lib/third-party-ai-policy"
 
 /** Native canvas + pdf-parse; must not run on Edge. */
 export const runtime = "nodejs"
@@ -181,6 +185,12 @@ export async function POST(req: NextRequest) {
       if (!(await requirePremiumOrTrial(session.user.id))) {
         return premiumForbiddenResponse("Receipt scanning requires premium or an active premium trial")
       }
+      if (!(await userAllowsThirdPartyAiReceiptParsing(session.user.id))) {
+        return NextResponse.json(
+          { error: THIRD_PARTY_AI_RECEIPT_BLOCKED_MESSAGE },
+          { status: 403 },
+        )
+      }
       if (!OPENAI_API_KEY) {
         return NextResponse.json(
           { error: "Receipt scanning is not configured. Set OPENAI_API_KEY." },
@@ -205,6 +215,12 @@ export async function POST(req: NextRequest) {
     // ── Image: always receipt path (premium + OpenAI) ──
     if (!(await requirePremiumOrTrial(session.user.id))) {
       return premiumForbiddenResponse("Receipt scanning requires premium or an active premium trial")
+    }
+    if (!(await userAllowsThirdPartyAiReceiptParsing(session.user.id))) {
+      return NextResponse.json(
+        { error: THIRD_PARTY_AI_RECEIPT_BLOCKED_MESSAGE },
+        { status: 403 },
+      )
     }
     if (!OPENAI_API_KEY) {
       return NextResponse.json(
