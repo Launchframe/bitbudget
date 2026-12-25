@@ -18,8 +18,13 @@ describe("isE2eTestApiEnabled", () => {
     expect(isE2eTestApiEnabled()).toBe(true)
   })
 
-  it("is false when VERCEL_ENV is production", () => {
+  it("is false when VERCEL_ENV is production even with E2E_TEST", () => {
     process.env = { ...env, E2E_TEST: "true", NODE_ENV: "production", VERCEL_ENV: "production" }
+    expect(isE2eTestApiEnabled()).toBe(false)
+  })
+
+  it("is false when VERCEL_ENV is production with development NODE_ENV", () => {
+    process.env = { ...env, E2E_TEST: "true", NODE_ENV: "development", VERCEL_ENV: "production" }
     expect(isE2eTestApiEnabled()).toBe(false)
   })
 

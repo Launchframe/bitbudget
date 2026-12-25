@@ -5,6 +5,7 @@ import {
   E2E_USER_CODE_FREE_REFERRER,
   E2E_USER_CODE_PREMIUM_REFERRER,
 } from "@/e2e/fixtures/referral-e2e-constants"
+import { isE2eTestApiEnabled } from "@/lib/e2e-api-guard"
 
 function pgHostFromDatabaseUrl(url: string | undefined): string | null {
   if (!url) return null
@@ -17,7 +18,7 @@ function pgHostFromDatabaseUrl(url: string | undefined): string | null {
  * Ensures the running Next server’s DB matches what tests expect (usedCount, stray referrals).
  */
 export async function POST() {
-  if (process.env.E2E_TEST !== "true") {
+  if (!isE2eTestApiEnabled()) {
     return NextResponse.json({ error: "Not found" }, { status: 404 })
   }
 
