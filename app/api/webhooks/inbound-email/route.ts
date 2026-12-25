@@ -10,9 +10,11 @@ import {
   verifySendGridInboundWebhook,
 } from "@/lib/sendgrid-inbound-verify"
 import { assertPremiumTrialInboxAllowed, requirePremiumOrTrial } from "@/lib/subscription"
-import { encryptFieldForUser } from "@/lib/server-encrypt"
 import { queueSenderForReview } from "@/lib/inbound-email-sender-queue"
-import { sealJsonForUser } from "@/lib/transaction-tier-router"
+import {
+  createSealedEmailStatementBatch,
+  StatementBatchSealError,
+} from "@/lib/inbound-email-statement-batch"
 import { tryParseStatementCsv } from "@/lib/statement-csv"
 
 const publicKeyEnv = process.env.SENDGRID_INBOUND_WEBHOOK_PUBLIC_KEY
@@ -132,58 +134,47 @@ export async function POST(req: NextRequest) {
       f.mimeType === "application/csv"
     )
     for (const att of csvAttachments) {
+      let result
       try {
-        const text = att.data.toString("utf-8")
-        const result = tryParseStatementCsv(text)
-        if (result && result.transactions.length > 0) {
-          const keyRow = await prisma.user.findUnique({
-            where: { id: user.id },
-            select: { publicKey: true },
-          })
-          if (!keyRow?.publicKey) {
-            return NextResponse.json(
-              {
-                error: "Encryption not configured",
-                message: "Complete security setup before forwarding statement attachments.",
-              },
-              { status: 403 },
-            )
-          }
-          const dates = result.transactions.map((t) => t.date).sort()
-          const institutionEnc =
-            result.institutionName != null
-              ? encryptFieldForUser(result.institutionName, keyRow.publicKey)
-              : null
-          if (result.institutionName != null && !institutionEnc) {
-            return NextResponse.json(
-              {
-                error: "Encryption not configured",
-                message: "Complete security setup before forwarding statement attachments.",
-              },
-              { status: 403 },
-            )
-          }
-          const sealedTransactions = sealJsonForUser(keyRow.publicKey, result.transactions)
-          await prisma.pendingStatementBatch.create({
-            data: {
-              userId: user.id,
-              source: "email_statement",
-              institutionName: institutionEnc,
-              format: result.format,
-              transactions: sealedTransactions as unknown as never,
-              dateFrom: dates[0] ?? null,
-              dateTo: dates[dates.length - 1] ?? null,
-              transactionCount: result.transactions.length,
+        const csvText = att.data.toString("utf-8")
+        result = tryParseStatementCsv(csvText)
+      } catch {
+        continue
+      }
+      if (result && result.transactions.length > 0) {
+        const keyRow = await prisma.user.findUnique({
+          where: { id: user.id },
+          select: { publicKey: true },
+        })
+        if (!keyRow?.publicKey) {
+          return NextResponse.json(
+            {
+              error: "Encryption not configured",
+              message: "Complete security setup before forwarding statement attachments.",
             },
+            { status: 403 },
+          )
+        }
+        try {
+          const sealed = await createSealedEmailStatementBatch({
+            userId: user.id,
+            publicKeyHex: keyRow.publicKey,
+            result,
           })
           return NextResponse.json({
             success: true,
             route: "pending_statement_batch",
-            transactionCount: result.transactions.length,
+            transactionCount: sealed.transactionCount,
           })
+        } catch (err) {
+          if (err instanceof StatementBatchSealError) {
+            return NextResponse.json(
+              { error: "Encryption not configured", message: err.message },
+              { status: 403 },
+            )
+          }
+          throw err
         }
-      } catch {
-        // attachment wasn't a statement; continue to normal receipt flow
       }
     }
 

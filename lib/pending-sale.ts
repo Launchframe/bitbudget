@@ -50,6 +50,18 @@ function validateStatus(value: unknown): ParseResult<PendingSaleStatus> {
   }
 }
 
+export function parsePendingSaleCreateStatus(raw: unknown): ParseResult<PendingSaleStatus> {
+  if (!isPlainObject(raw) || !("status" in raw) || raw.status == null) {
+    return { ok: true, value: "sent" }
+  }
+  const r = validateStatus(raw.status)
+  if (!r.ok) return r
+  if (r.value !== "sent") {
+    return { ok: false, error: "A new sale must start with status sent" }
+  }
+  return r
+}
+
 export function parsePendingSaleCreateBody(
   raw: unknown,
 ): ParseResult<PendingSaleCreateInput> {
@@ -58,8 +70,13 @@ export function parsePendingSaleCreateBody(
   }
 
   if (bodyUsesClientEncryption(raw)) {
+    const statusCheck = parsePendingSaleCreateStatus(raw)
+    if (!statusCheck.ok) return statusCheck
     return { ok: true, value: { sats: 0, markPriceUsd: 0 } }
   }
+
+  const statusCheck = parsePendingSaleCreateStatus(raw)
+  if (!statusCheck.ok) return statusCheck
 
   const sats = validateSats(raw.sats, "Sats")
   if (!sats.ok) return sats

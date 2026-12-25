@@ -173,6 +173,76 @@ export function zeroedPendingSaleSensitivePrisma(): Prisma.PendingBtcSaleUpdateI
   }
 }
 
+export function zeroedPendingSaleSensitiveCreate(): Pick<
+  Prisma.PendingBtcSaleUncheckedCreateInput,
+  "sats" | "markPriceUsd" | "proceedsUsd" | "linkedTransactionId"
+> {
+  return {
+    sats: BigInt(0),
+    markPriceUsd: new Prisma.Decimal(0),
+    proceedsUsd: null,
+    linkedTransactionId: null,
+  }
+}
+
+export function zeroedBtcLoanSensitiveCreate(): Pick<
+  Prisma.BtcLoanUncheckedCreateInput,
+  | "label"
+  | "principalUsd"
+  | "apr"
+  | "openedOn"
+  | "maturityOn"
+  | "collateralSats"
+  | "lenderSellPriceUsd"
+  | "payoffStyle"
+  | "maturityBillOverrideUsd"
+> {
+  return {
+    label: "",
+    principalUsd: new Prisma.Decimal(0),
+    apr: new Prisma.Decimal(0),
+    openedOn: "1970-01-01",
+    maturityOn: "1970-01-01",
+    collateralSats: BigInt(0),
+    lenderSellPriceUsd: new Prisma.Decimal(0),
+    payoffStyle: "accrued",
+    maturityBillOverrideUsd: null,
+  }
+}
+
+export function zeroedRunwayPlanSensitiveCreate(): Pick<
+  Prisma.RunwayPlanUncheckedCreateInput,
+  | "quitDate"
+  | "runwayIncomeUsd"
+  | "livingBaselineOverrideUsd"
+  | "inflationRateYear"
+  | "stressPercent"
+  | "growthRateYear"
+  | "editedCashFloorUsd"
+  | "editedBorrowCapFraction"
+  | "cashOverrideUsd"
+  | "bitcoinOverrideSats"
+  | "plannedLines"
+  | "scenarios"
+  | "envelopePriorities"
+> {
+  return {
+    quitDate: null,
+    runwayIncomeUsd: new Prisma.Decimal(0),
+    livingBaselineOverrideUsd: null,
+    inflationRateYear: new Prisma.Decimal(0.05),
+    stressPercent: new Prisma.Decimal(0.5),
+    growthRateYear: null,
+    editedCashFloorUsd: null,
+    editedBorrowCapFraction: null,
+    cashOverrideUsd: null,
+    bitcoinOverrideSats: null,
+    plannedLines: [] as Prisma.InputJsonValue,
+    scenarios: [] as Prisma.InputJsonValue,
+    envelopePriorities: {} as Prisma.InputJsonValue,
+  }
+}
+
 export function zeroedRunwayPlanSensitivePrisma(): Pick<
   Prisma.RunwayPlanUpdateInput,
   | "quitDate"

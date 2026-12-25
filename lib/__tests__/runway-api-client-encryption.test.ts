@@ -29,7 +29,7 @@ describe("runway-api-client encrypted write bodies", () => {
   })
 
   it("buildEncryptedPlanPutBody sends only public fields plus ciphertext", () => {
-    const plan = {
+    const plan: RunwayPlanResponse = {
       phase: "runway",
       horizonMonths: 24,
       dipResponse: "cut",
@@ -45,13 +45,15 @@ describe("runway-api-client encrypted write bodies", () => {
       editedBorrowCapFraction: null,
       cashOverrideUsd: 12_000,
       bitcoinOverrideSats: 50_000_000,
-      plannedLines: [{ id: "l1", group: "g", label: "Rent", monthlyUsd: 2000, mode: "fixed" }],
+      plannedLines: [
+        { id: "l1", group: "other", label: "Rent", monthlyUsd: 2000, mode: "add" },
+      ],
       scenarios: [],
       envelopePriorities: {},
       checkupOpenedMonthKey: null,
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
-    } satisfies RunwayPlanResponse
+    }
 
     const body = buildEncryptedPlanPutBody(plan, { cashOverrideUsd: 15_000 }, publicKey)
     expect(body.encryptionVersion).toBe(1)

@@ -8,10 +8,22 @@ import {
 } from "@/lib/client-encrypted-payload"
 import {
   parsePendingSaleCreateBody,
+  parsePendingSaleCreateStatus,
   parsePendingSaleUpdateBody,
   pendingSaleUpdateError,
 } from "@/lib/pending-sale"
-import { parseEncryptedPutBody, zeroedPendingSaleSensitivePrisma } from "@/lib/runway-record-crypto"
+import {
+  parseEncryptedPutBody,
+  zeroedPendingSaleSensitiveCreate,
+  zeroedPendingSaleSensitivePrisma,
+} from "@/lib/runway-record-crypto"
+import {
+  assertNoPlaintextOnEncryptedSaleRow,
+  assertRunwayWriteAllowed,
+  loadRunwayEncryptionUser,
+  rowStoresClientEncryption,
+  userRequiresRunwayClientEncryption,
+} from "@/lib/runway-server-write-guard"
 
 /** Shape of a pending-sale row selected from the DB. */
 interface PendingSaleRow {
@@ -78,16 +90,28 @@ export async function POST(req: NextRequest) {
 
   const bodyObj =
     typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : null
+
+  const statusParsed = parsePendingSaleCreateStatus(raw)
+  if (!statusParsed.ok) {
+    return NextResponse.json({ error: statusParsed.error }, { status: 400 })
+  }
+
+  const encryptionUser = await loadRunwayEncryptionUser(userId)
+  const writeAllowed = assertRunwayWriteAllowed(encryptionUser, bodyObj)
+  if (!writeAllowed.ok) {
+    return NextResponse.json({ error: writeAllowed.error }, { status: writeAllowed.status })
+  }
+
   let encryptionVersion = 0
   let encryptedPayload: string | null = null
-  let zeroed: ReturnType<typeof zeroedPendingSaleSensitivePrisma> | null = null
+  let useZeroedSensitive = false
   if (bodyObj) {
     try {
       const enc = parseEncryptedPutBody(bodyObj)
       encryptionVersion = enc.encryptionVersion
       encryptedPayload = enc.encryptedPayload
       if (encryptionVersion >= CLIENT_PAYLOAD_ENCRYPTION_VERSION) {
-        zeroed = zeroedPendingSaleSensitivePrisma()
+        useZeroedSensitive = true
       }
     } catch {
       return NextResponse.json(
@@ -103,22 +127,22 @@ export async function POST(req: NextRequest) {
   }
   const v = parsed.value
 
-  const status =
-    bodyObj && typeof bodyObj.status === "string" && bodyObj.status.trim() !== ""
-      ? bodyObj.status.trim()
-      : "sent"
+  const sensitiveFields = useZeroedSensitive
+    ? zeroedPendingSaleSensitiveCreate()
+    : {
+        sats: BigInt(v.sats),
+        markPriceUsd: new Prisma.Decimal(v.markPriceUsd),
+        proceedsUsd: null,
+        linkedTransactionId: null,
+      }
 
   const created = (await prisma.pendingBtcSale.create({
     data: {
       userId,
-      status,
+      status: statusParsed.value,
       encryptedPayload,
       encryptionVersion,
-      ...(zeroed ??
-        ({
-          sats: BigInt(v.sats),
-          markPriceUsd: new Prisma.Decimal(v.markPriceUsd),
-        } satisfies Prisma.PendingBtcSaleCreateInput)),
+      ...sensitiveFields,
     },
   })) as PendingSaleRow
 
@@ -160,6 +184,30 @@ export async function PATCH(req: NextRequest) {
 
   const bodyObj =
     typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : null
+
+  const existing = (await prisma.pendingBtcSale.findFirst({
+    where: { id, userId },
+  })) as PendingSaleRow | null
+  if (!existing) {
+    return NextResponse.json({ error: "Sale not found" }, { status: 404 })
+  }
+
+  const plaintextGuard = assertNoPlaintextOnEncryptedSaleRow(
+    existing.encryptionVersion,
+    bodyObj,
+  )
+  if (!plaintextGuard.ok) {
+    return NextResponse.json({ error: plaintextGuard.error }, { status: plaintextGuard.status })
+  }
+
+  const encryptionUser = await loadRunwayEncryptionUser(userId)
+  const writeAllowed = assertRunwayWriteAllowed(encryptionUser, bodyObj, {
+    allowPublicFieldsOnly: true,
+  })
+  if (!writeAllowed.ok) {
+    return NextResponse.json({ error: writeAllowed.error }, { status: writeAllowed.status })
+  }
+
   let encryptionVersion: number | undefined
   let encryptedPayload: string | null | undefined
   let zeroed: ReturnType<typeof zeroedPendingSaleSensitivePrisma> | null = null
@@ -185,14 +233,8 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: parsed.error }, { status: 400 })
   }
 
-  const existing = (await prisma.pendingBtcSale.findFirst({
-    where: { id, userId },
-  })) as PendingSaleRow | null
-  if (!existing) {
-    return NextResponse.json({ error: "Sale not found" }, { status: 404 })
-  }
-
   const u = parsed.value
+  const rowIsEncrypted = rowStoresClientEncryption(existing.encryptionVersion)
   const transitionError = pendingSaleUpdateError(
     {
       status: existing.status,
@@ -200,9 +242,7 @@ export async function PATCH(req: NextRequest) {
     },
     u,
     {
-      encrypted:
-        encryptedWrite ||
-        existing.encryptionVersion >= CLIENT_PAYLOAD_ENCRYPTION_VERSION,
+      encrypted: encryptedWrite || rowIsEncrypted,
     },
   )
   if (transitionError) {
@@ -211,7 +251,9 @@ export async function PATCH(req: NextRequest) {
 
   const data: Prisma.PendingBtcSaleUpdateInput = {}
   if (u.status !== undefined) data.status = u.status
-  if (!encryptedWrite) {
+  const allowPlaintextSensitive =
+    !rowIsEncrypted && !encryptedWrite && !userRequiresRunwayClientEncryption(encryptionUser)
+  if (allowPlaintextSensitive) {
     if (u.proceedsUsd !== undefined) {
       data.proceedsUsd =
         u.proceedsUsd == null ? null : new Prisma.Decimal(u.proceedsUsd)

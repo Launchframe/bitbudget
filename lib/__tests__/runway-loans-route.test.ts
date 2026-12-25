@@ -13,6 +13,7 @@ import {
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }))
 vi.mock("@/lib/db", () => ({
   prisma: {
+    user: { findUnique: vi.fn() },
     btcLoan: {
       findMany: vi.fn(),
       create: vi.fn(),
@@ -24,7 +25,7 @@ vi.mock("@/lib/db", () => ({
 
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
-import { PATCH } from "@/app/api/runway/loans/route"
+import { PATCH, POST } from "@/app/api/runway/loans/route"
 
 const userId = "user-1"
 
@@ -32,6 +33,38 @@ beforeAll(() => {
   if (!globalThis.crypto) {
     globalThis.crypto = webcrypto as unknown as Crypto
   }
+})
+
+describe("POST /api/runway/loans encryption guard", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(auth).mockResolvedValue({ user: { id: userId } } as never)
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      publicKey: "00".repeat(32),
+      privacyTier: "standard",
+    } as never)
+  })
+
+  it("rejects plaintext loan create for encrypted users", async () => {
+    const res = await POST(
+      new NextRequest("http://localhost/api/runway/loans", {
+        method: "POST",
+        body: JSON.stringify({
+          label: "x",
+          principalUsd: 1,
+          apr: 0.1,
+          openedOn: "2026-01-01",
+          maturityOn: "2027-01-01",
+          collateralSats: 1,
+          lenderSellPriceUsd: 1,
+          payoffStyle: "accrued",
+        }),
+        headers: { "Content-Type": "application/json" },
+      }),
+    )
+    expect(res.status).toBe(400)
+    expect(prisma.btcLoan.create).not.toHaveBeenCalled()
+  })
 })
 
 describe("PATCH /api/runway/loans encrypted", () => {
@@ -45,6 +78,10 @@ describe("PATCH /api/runway/loans encrypted", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(auth).mockResolvedValue({ user: { id: userId } } as never)
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      publicKey: null,
+      privacyTier: "standard",
+    } as never)
   })
 
   it("stores encryptedPayload and zeroes plaintext loan columns", async () => {

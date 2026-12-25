@@ -21,8 +21,9 @@ export async function GET(req: NextRequest) {
 
     for (const account of accounts) {
       if (!(await requirePremiumOrTrial(account.user.id))) continue
-      const _tokens = decryptConnectedEmailTokensFromRow(account)
-      void _tokens
+      const { accessToken, refreshToken } = decryptConnectedEmailTokensFromRow(account)
+      if (!accessToken) continue
+      void refreshToken
       await prisma.connectedEmailAccount.update({
         where: { id: account.id },
         data: { lastScanAt: new Date() },

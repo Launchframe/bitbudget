@@ -13,6 +13,7 @@ import {
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }))
 vi.mock("@/lib/db", () => ({
   prisma: {
+    user: { findUnique: vi.fn() },
     pendingBtcSale: {
       findMany: vi.fn(),
       create: vi.fn(),
@@ -52,6 +53,10 @@ describe("runway pending-sales API", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(auth).mockResolvedValue({ user: { id: userId } } as never)
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      publicKey: null,
+      privacyTier: "standard",
+    } as never)
   })
 
   it("GET omits plaintext sale fields when row is client-encrypted", async () => {
@@ -173,5 +178,66 @@ describe("runway pending-sales API", () => {
     expect(update.encryptedPayload).toBe(enc.encryptedPayload)
     expect(update.proceedsUsd).toBeNull()
     expect(update.sats).toBe(BigInt(0))
+  })
+
+  it("rejects plaintext proceedsUsd on an encryptionVersion 1 row", async () => {
+    vi.mocked(prisma.pendingBtcSale.findFirst).mockResolvedValue({
+      id: "sale-1",
+      userId,
+      status: "sent",
+      sats: BigInt(0),
+      markPriceUsd: new Prisma.Decimal(0),
+      proceedsUsd: null,
+      linkedTransactionId: null,
+      encryptionVersion: 1,
+      encryptedPayload: "old",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    } as never)
+
+    const res = await PATCH(
+      new NextRequest("http://localhost/api/runway/pending-sales?id=sale-1", {
+        method: "PATCH",
+        body: JSON.stringify({ status: "linked", proceedsUsd: 1234 }),
+        headers: { "Content-Type": "application/json" },
+      }),
+    )
+    expect(res.status).toBe(400)
+    expect(prisma.pendingBtcSale.update).not.toHaveBeenCalled()
+  })
+
+  it("rejects plaintext POST when user has a public key", async () => {
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      publicKey: "00".repeat(32),
+      privacyTier: "standard",
+    } as never)
+
+    const res = await POST(
+      new NextRequest("http://localhost/api/runway/pending-sales", {
+        method: "POST",
+        body: JSON.stringify({ sats: 1, markPriceUsd: 1 }),
+        headers: { "Content-Type": "application/json" },
+      }),
+    )
+    expect(res.status).toBe(400)
+    expect(prisma.pendingBtcSale.create).not.toHaveBeenCalled()
+  })
+
+  it("rejects invalid status on POST", async () => {
+    const res = await POST(
+      new NextRequest("http://localhost/api/runway/pending-sales", {
+        method: "POST",
+        body: JSON.stringify({
+          status: "linked",
+          sats: 1_000_000,
+          markPriceUsd: 90_000,
+        }),
+        headers: { "Content-Type": "application/json" },
+      }),
+    )
+    expect(res.status).toBe(400)
+    await expect(res.json()).resolves.toMatchObject({
+      error: expect.stringMatching(/status/i),
+    })
   })
 })

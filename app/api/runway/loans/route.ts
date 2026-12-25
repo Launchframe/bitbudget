@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server"
 import { Prisma } from "@prisma/client"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
-import { CLIENT_PAYLOAD_ENCRYPTION_VERSION } from "@/lib/client-encrypted-payload"
+import {
+  CLIENT_PAYLOAD_ENCRYPTION_VERSION,
+  bodyUsesClientEncryption,
+} from "@/lib/client-encrypted-payload"
 import {
   parseLoanCreateBody,
   parseLoanUpdateBody,
@@ -11,7 +14,18 @@ import {
   validateCalendarDate,
   type LoanUpdateInput,
 } from "@/lib/btc-loan"
-import { parseEncryptedPutBody, zeroedBtcLoanSensitivePrisma } from "@/lib/runway-record-crypto"
+import {
+  parseEncryptedPutBody,
+  zeroedBtcLoanSensitiveCreate,
+  zeroedBtcLoanSensitivePrisma,
+} from "@/lib/runway-record-crypto"
+import {
+  assertNoPlaintextOnEncryptedLoanRow,
+  assertRunwayWriteAllowed,
+  loadRunwayEncryptionUser,
+  rowStoresClientEncryption,
+  userRequiresRunwayClientEncryption,
+} from "@/lib/runway-server-write-guard"
 import { evaluateLoan, type LoanPayoffStyle } from "@/lib/loan-health"
 
 /** Default borrow cap / max LTV used for the rollover check in GET summaries. */
@@ -124,7 +138,14 @@ export async function GET(req: NextRequest) {
   }
 
   const ctx = { btcPriceUsd, asOfDate, borrowCapFraction }
-  const loans = serialized.map((loan) => ({
+  const loans = serialized.map((loan) => {
+    if (
+      (loan.encryptionVersion ?? 0) >= CLIENT_PAYLOAD_ENCRYPTION_VERSION &&
+      loan.encryptedPayload
+    ) {
+      return loan
+    }
+  return {
     ...loan,
     // Serialize so an infinite rollover price survives JSON as an explicit
     // null + rolloverPriceKnown:false sentinel (JSON.stringify(Infinity) → null).
@@ -132,19 +153,20 @@ export async function GET(req: NextRequest) {
       evaluateLoan(
         toLoanHealthInput({
           id: loan.id,
-          principalUsd: loan.principalUsd,
-          apr: loan.apr,
-          openedOn: loan.openedOn,
-          maturityOn: loan.maturityOn,
-          collateralSats: loan.collateralSats,
-          lenderSellPriceUsd: loan.lenderSellPriceUsd,
+          principalUsd: loan.principalUsd!,
+          apr: loan.apr!,
+          openedOn: loan.openedOn!,
+          maturityOn: loan.maturityOn!,
+          collateralSats: loan.collateralSats!,
+          lenderSellPriceUsd: loan.lenderSellPriceUsd!,
           payoffStyle: loan.payoffStyle as LoanPayoffStyle,
-          maturityBillOverrideUsd: loan.maturityBillOverrideUsd,
+          maturityBillOverrideUsd: loan.maturityBillOverrideUsd ?? null,
         }),
         ctx,
       ),
     ),
-  }))
+  }
+  })
 
   return NextResponse.json({ loans, btcPriceUsd, asOfDate, borrowCapFraction })
 }
@@ -165,6 +187,13 @@ export async function POST(req: NextRequest) {
 
   const bodyObj =
     typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : null
+
+  const encryptionUser = await loadRunwayEncryptionUser(userId)
+  const writeAllowed = assertRunwayWriteAllowed(encryptionUser, bodyObj)
+  if (!writeAllowed.ok) {
+    return NextResponse.json({ error: writeAllowed.error }, { status: writeAllowed.status })
+  }
+
   let encryptionVersion = 0
   let encryptedPayload: string | null = null
   let zeroed: ReturnType<typeof zeroedBtcLoanSensitivePrisma> | null = null
@@ -190,27 +219,30 @@ export async function POST(req: NextRequest) {
   }
   const v = parsed.value
 
+  const sensitiveFields = zeroed
+    ? zeroedBtcLoanSensitiveCreate()
+    : {
+        label: v.label,
+        principalUsd: new Prisma.Decimal(v.principalUsd),
+        apr: new Prisma.Decimal(v.aprFraction),
+        openedOn: v.openedOn,
+        maturityOn: v.maturityOn,
+        collateralSats: BigInt(v.collateralSats),
+        lenderSellPriceUsd: new Prisma.Decimal(v.lenderSellPriceUsd),
+        payoffStyle: v.payoffStyle,
+        maturityBillOverrideUsd:
+          v.maturityBillOverrideUsd == null
+            ? null
+            : new Prisma.Decimal(v.maturityBillOverrideUsd),
+      }
+
   const created = (await prisma.btcLoan.create({
     data: {
       userId,
       status: v.status,
       encryptedPayload,
       encryptionVersion,
-      ...(zeroed ??
-        ({
-          label: v.label,
-          principalUsd: new Prisma.Decimal(v.principalUsd),
-          apr: new Prisma.Decimal(v.aprFraction),
-          openedOn: v.openedOn,
-          maturityOn: v.maturityOn,
-          collateralSats: BigInt(v.collateralSats),
-          lenderSellPriceUsd: new Prisma.Decimal(v.lenderSellPriceUsd),
-          payoffStyle: v.payoffStyle,
-          maturityBillOverrideUsd:
-            v.maturityBillOverrideUsd == null
-              ? null
-              : new Prisma.Decimal(v.maturityBillOverrideUsd),
-        } satisfies Prisma.BtcLoanCreateInput)),
+      ...sensitiveFields,
     },
   })) as LoanRow
 
@@ -250,10 +282,8 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "Loan id is required" }, { status: 400 })
   }
 
-  const parsed = parseLoanUpdateBody(raw)
-  if (!parsed.ok) {
-    return NextResponse.json({ error: parsed.error }, { status: 400 })
-  }
+  const bodyObj =
+    typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : null
 
   const existing = (await prisma.btcLoan.findFirst({
     where: { id, userId },
@@ -262,11 +292,28 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "Loan not found" }, { status: 404 })
   }
 
-  // Re-check date ordering against stored values when only one date changed.
-  const u: LoanUpdateInput = parsed.value
+  const plaintextGuard = assertNoPlaintextOnEncryptedLoanRow(
+    existing.encryptionVersion,
+    bodyObj,
+  )
+  if (!plaintextGuard.ok) {
+    return NextResponse.json({ error: plaintextGuard.error }, { status: plaintextGuard.status })
+  }
 
-  const bodyObj =
-    typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : null
+  const encryptionUser = await loadRunwayEncryptionUser(userId)
+  const writeAllowed = assertRunwayWriteAllowed(encryptionUser, bodyObj, {
+    allowPublicFieldsOnly: true,
+  })
+  if (!writeAllowed.ok) {
+    return NextResponse.json({ error: writeAllowed.error }, { status: writeAllowed.status })
+  }
+
+  const parsed = parseLoanUpdateBody(raw)
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: 400 })
+  }
+
+  const u: LoanUpdateInput = parsed.value
   let encryptionVersion: number | undefined
   let encryptedPayload: string | null | undefined
   let zeroed: ReturnType<typeof zeroedBtcLoanSensitivePrisma> | null = null
@@ -286,10 +333,10 @@ export async function PATCH(req: NextRequest) {
     }
   }
 
-  const encryptedWrite =
-    zeroed != null || existing.encryptionVersion >= CLIENT_PAYLOAD_ENCRYPTION_VERSION
+  const encryptedWrite = bodyObj != null && bodyUsesClientEncryption(bodyObj)
+  const rowIsEncrypted = rowStoresClientEncryption(existing.encryptionVersion)
 
-  if (!encryptedWrite) {
+  if (!encryptedWrite && !rowIsEncrypted) {
     const nextOpenedOn = u.openedOn ?? existing.openedOn
     const nextMaturityOn = u.maturityOn ?? existing.maturityOn
     if (nextMaturityOn < nextOpenedOn) {
@@ -302,7 +349,9 @@ export async function PATCH(req: NextRequest) {
 
   const data: Prisma.BtcLoanUpdateInput = {}
   if (u.status !== undefined) data.status = u.status
-  if (!encryptedWrite) {
+  const allowPlaintextSensitive =
+    !rowIsEncrypted && !encryptedWrite && !userRequiresRunwayClientEncryption(encryptionUser)
+  if (allowPlaintextSensitive) {
     if (u.label !== undefined) data.label = u.label
     if (u.principalUsd !== undefined) data.principalUsd = new Prisma.Decimal(u.principalUsd)
     if (u.aprFraction !== undefined) data.apr = new Prisma.Decimal(u.aprFraction)

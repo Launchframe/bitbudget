@@ -566,7 +566,7 @@ export function StatementImporterDialog({
         const res = await fetch(`/api/import/pending-batch/${pendingBatchId}`)
         if (!res.ok) throw new Error("Failed to load pending statement")
         const data = await res.json() as {
-          transactions: ParsedTransaction[]
+          transactions: ParsedTransaction[] | string
           institutionName?: string | null
           format: string
           dateFrom?: string | null

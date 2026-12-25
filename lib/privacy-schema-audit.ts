@@ -18,6 +18,12 @@ const SENSITIVE_TYPES = new Set(["String", "Json", "Decimal", "BigInt", "Int", "
 /** Models that store sensitive scalars in `encryptedPayload`; legacy columns are migration-only. */
 const CLIENT_PAYLOAD_MODELS = new Set(["RunwayPlan", "BtcLoan", "PendingBtcSale"])
 
+/** Server-side AEAD at rest (not client `encryptedPayload`). */
+export const SERVER_ENCRYPTED_AT_REST_FIELDS = new Set([
+  "ConnectedEmailAccount.accessToken",
+  "ConnectedEmailAccount.refreshToken",
+])
+
 /** Legacy columns kept for migration; new writes must not populate them. */
 const DEPRECATED_NULL_ONLY_SENSITIVE_FIELDS = new Set([
   "PendingSenderReview.samplePayee",
@@ -109,6 +115,7 @@ export function findUnaccountedSensitiveFields(
     const key = `${ref.model}.${ref.field}`
     if (DEPRECATED_NULL_ONLY_SENSITIVE_FIELDS.has(key)) continue
     if (CLIENT_ENCRYPTED_FIELDS.has(key)) continue
+    if (SERVER_ENCRYPTED_AT_REST_FIELDS.has(key)) continue
     if (allowPlain.has(key)) continue
     violations.push(ref)
   }

@@ -20,7 +20,6 @@ export function looksLikeAppEncryptedToken(value: string): boolean {
 
 export function encryptOAuthTokenAtRest(plaintext: string | null | undefined): string | null {
   if (plaintext == null || plaintext === "") return plaintext ?? null
-  if (looksLikeAppEncryptedToken(plaintext)) return plaintext
   const key = encryptionKeyBytes()
   const iv = randomBytes(12)
   const cipher = createCipheriv("aes-256-gcm", key, iv)
