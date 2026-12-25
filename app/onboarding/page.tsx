@@ -28,7 +28,7 @@ import {
   OnboardingDismissibleHint,
 } from "@/components/onboarding-dismissible-hint"
 import { PlaidConnectionsSection } from "@/components/plaid-connections-section"
-import { OnboardingPrivacyTierCard } from "@/components/onboarding-privacy-tier-card"
+import { PrivacyTierConsentScreen } from "@/components/privacy-tier-consent-screen"
 import { PRIVACY_TIER_STANDARD, type PrivacyTier } from "@/lib/privacy-tier"
 import { Spinner } from "@/components/ui/spinner"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -126,6 +126,7 @@ import {
 type Step =
   | "referral"
   | "security"
+  | "privacy-consent"
   | "income"
   | "envelopes"
   | "allocations"
@@ -141,6 +142,7 @@ type AllocPhase = "budget" | "savings-goal"
 const STEPS: Step[] = [
   "referral",
   "security",
+  "privacy-consent",
   "income",
   "envelopes",
   "allocations",
@@ -440,6 +442,7 @@ export default function OnboardingPage() {
   const [completeFinishError, setCompleteFinishError] = useState<string | null>(null)
   const [setupApiError, setSetupApiError] = useState<string | null>(null)
   const [privacyTierChoice, setPrivacyTierChoice] = useState<PrivacyTier>(PRIVACY_TIER_STANDARD)
+  const [privacyConsentError, setPrivacyConsentError] = useState<string | null>(null)
 
   const refreshEnvelopeUsage = useCallback(async () => {
     setEnvelopeUsageLoading(true)
@@ -755,9 +758,21 @@ export default function OnboardingPage() {
         if (hasPendingNsec) setIsNsecFallback(true)
 
         let txCount = 0
+        let privacyTierConsentedAt: string | null = null
         if (settingsRes.ok) {
-          const settings = (await settingsRes.json()) as { transactionCount?: unknown }
+          const settings = (await settingsRes.json()) as {
+            transactionCount?: unknown
+            privacyTierConsentedAt?: unknown
+            privacyTier?: unknown
+          }
           txCount = typeof settings.transactionCount === "number" ? settings.transactionCount : 0
+          privacyTierConsentedAt =
+            typeof settings.privacyTierConsentedAt === "string" ? settings.privacyTierConsentedAt : null
+          if (typeof settings.privacyTier === "string") {
+            setPrivacyTierChoice(
+              settings.privacyTier === "full_e2ee" ? "full_e2ee" : PRIVACY_TIER_STANDARD,
+            )
+          }
         }
         setCanSkipOnboarding(txCount >= 1)
 
@@ -820,7 +835,10 @@ export default function OnboardingPage() {
         } else {
           setHasExistingEncryption(hasEnc)
           if (hasEnc) {
-            setStep(prev => (prev === "security" ? "income" : prev))
+            setStep((prev) => {
+              if (prev !== "security") return prev
+              return privacyTierConsentedAt ? "income" : "privacy-consent"
+            })
           }
         }
 
@@ -968,7 +986,7 @@ export default function OnboardingPage() {
       clearPendingNsec()
       await syncUserPublicKey(privacyKey)
 
-      setStep("income")
+      setStep("privacy-consent")
     } catch {
       setPinError("Failed to set up encryption. Please try again.")
     } finally {
@@ -1358,6 +1376,29 @@ export default function OnboardingPage() {
   }
 
 
+  async function handlePrivacyConsentContinue() {
+    setPrivacyConsentError(null)
+    setLoading(true)
+    try {
+      const res = await fetch("/api/user/privacy-preferences", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ privacyTier: privacyTierChoice }),
+      })
+      if (res.status === 401 || res.status === 403) {
+        await signOut({ callbackUrl: "/auth" })
+        return
+      }
+      if (!res.ok) {
+        setPrivacyConsentError("We couldn't save your privacy choice. Please try again.")
+        return
+      }
+      setStep("income")
+    } finally {
+      setLoading(false)
+    }
+  }
+
   async function handleComplete() {
     setCompleteFinishError(null)
     setSetupApiError(null)
@@ -1369,7 +1410,6 @@ export default function OnboardingPage() {
         body: JSON.stringify({
           onboardingComplete: true,
           opportunityCostEnabled,
-          privacyTier: privacyTierChoice,
         }),
       })
       if (res.status === 401 || res.status === 403) {
@@ -1957,7 +1997,7 @@ export default function OnboardingPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setStep("income")}
+                    onClick={() => setStep("privacy-consent")}
                     className="flex-1 py-3 bg-btc-orange text-[#0D0D0D] rounded-xl font-semibold text-sm hover:bg-btc-orange/90 transition-colors flex items-center justify-center gap-2"
                   >
                     Continue
@@ -1971,6 +2011,26 @@ export default function OnboardingPage() {
                 />
               </div>
             )
+          )}
+
+          {step === "privacy-consent" && (
+            <div className="flex flex-col items-center gap-4 py-2">
+              <PrivacyTierConsentScreen
+                selectedTier={privacyTierChoice}
+                onSelectTier={setPrivacyTierChoice}
+                onSubmit={() => void handlePrivacyConsentContinue()}
+                submitting={loading}
+                errorMessage={privacyConsentError}
+              />
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => setStep("security")}
+                className="text-sm text-muted-foreground hover:text-foreground"
+              >
+                Back to security
+              </button>
+            </div>
           )}
 
           {/* Security Step: Web 2.0 users and nsec fallback users (Nostr without extension) */}
@@ -3414,13 +3474,6 @@ export default function OnboardingPage() {
               <p className="text-sm text-muted-foreground text-center">
                 Your envelopes are ready and your data is secured.
               </p>
-              <div className="w-full max-w-md">
-                <OnboardingPrivacyTierCard
-                  value={privacyTierChoice}
-                  onChange={setPrivacyTierChoice}
-                  disabled={loading}
-                />
-              </div>
               {setupApiError ? (
                 <div
                   role="alert"

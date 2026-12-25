@@ -12,6 +12,7 @@ import {
   normalizeScanExtraction,
   resolveReceiptFileKind,
 } from "@/lib/receipt-scan-validate"
+import { aiParsingForbiddenResponse } from "@/lib/ai-parsing-gate"
 import { isFoldStatementText, parseFoldPdfText } from "@/lib/fold-pdf-parser"
 
 /** Native canvas + pdf-parse; must not run on Edge. */
@@ -181,6 +182,8 @@ export async function POST(req: NextRequest) {
       if (!(await requirePremiumOrTrial(session.user.id))) {
         return premiumForbiddenResponse("Receipt scanning requires premium or an active premium trial")
       }
+      const aiForbiddenPdf = await aiParsingForbiddenResponse(session.user.id)
+      if (aiForbiddenPdf) return aiForbiddenPdf
       if (!OPENAI_API_KEY) {
         return NextResponse.json(
           { error: "Receipt scanning is not configured. Set OPENAI_API_KEY." },
@@ -206,6 +209,8 @@ export async function POST(req: NextRequest) {
     if (!(await requirePremiumOrTrial(session.user.id))) {
       return premiumForbiddenResponse("Receipt scanning requires premium or an active premium trial")
     }
+    const aiForbiddenImage = await aiParsingForbiddenResponse(session.user.id)
+    if (aiForbiddenImage) return aiForbiddenImage
     if (!OPENAI_API_KEY) {
       return NextResponse.json(
         { error: "Receipt scanning is not configured. Set OPENAI_API_KEY." },

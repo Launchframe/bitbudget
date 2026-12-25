@@ -111,7 +111,48 @@ export function SettingsPage() {
     ? state.transactions.length
     : Math.max(state.transactions.length, memoTransactionCount ?? 0)
   const [editingIncome, setEditingIncome] = useState(false)
+  const [aiParsingEnabled, setAiParsingEnabled] = useState(false)
+  const [aiParsingSaving, setAiParsingSaving] = useState(false)
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => settingsTabFromLocationHash() ?? "general")
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const res = await fetch("/api/user/settings")
+        if (!res.ok) return
+        const body = (await res.json()) as { aiParsingEnabled?: boolean }
+        if (!cancelled) {
+          setAiParsingEnabled(body.aiParsingEnabled === true)
+        }
+      } catch {
+        /* ignore */
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const saveAiParsingEnabled = useCallback(async (enabled: boolean) => {
+    setAiParsingSaving(true)
+    const prev = aiParsingEnabled
+    setAiParsingEnabled(enabled)
+    try {
+      const res = await fetch("/api/user/privacy-preferences", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ aiParsingEnabled: enabled }),
+      })
+      if (!res.ok) {
+        setAiParsingEnabled(prev)
+      }
+    } catch {
+      setAiParsingEnabled(prev)
+    } finally {
+      setAiParsingSaving(false)
+    }
+  }, [aiParsingEnabled])
 
   const selectSettingsTab = useCallback((tab: SettingsTab, mode: "push" | "replace" = "push") => {
     setSettingsTab(tab)
@@ -908,6 +949,25 @@ export function SettingsPage() {
             <div className="w-2 h-2 rounded-full bg-[#22C55E]" />
             <span className="text-xs text-[#22C55E]">Encryption active</span>
           </div>
+        </div>
+      </div>
+
+      <div className="p-6 bg-[#0D0D0D] rounded-2xl">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h3 className="text-lg font-semibold text-foreground">Optional AI receipt &amp; voice parsing</h3>
+            <p className="text-sm text-muted-foreground mt-2">
+              Off by default. When enabled, receipt photos and voice transcripts may be sent to our AI
+              provider to suggest payee, amount, and envelope — separate from your privacy tier and bank
+              linking.
+            </p>
+          </div>
+          <Switch
+            checked={aiParsingEnabled}
+            disabled={aiParsingSaving}
+            onCheckedChange={(checked) => void saveAiParsingEnabled(checked)}
+            aria-label="Enable optional AI receipt and voice parsing"
+          />
         </div>
       </div>
 

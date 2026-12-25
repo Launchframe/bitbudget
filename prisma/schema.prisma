@@ -68,6 +68,8 @@ model User {
 
   /// standard | full_e2ee — controls server-readable transaction metadata (POC tiered privacy).
   privacyTier String @default("standard")
+  privacyTierConsentedAt DateTime?
+  aiParsingEnabled       Boolean   @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

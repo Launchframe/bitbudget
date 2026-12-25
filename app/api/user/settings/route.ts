@@ -56,6 +56,7 @@ type UserSettingsPutBody = Partial<{
   setupGuideDismissed: boolean
   setupGuideShowOnDashboard: boolean
   privacyTier: string
+  aiParsingEnabled: boolean
 }>
 
 const ALLOWED_PAY_CADENCES = new Set([
@@ -101,6 +102,7 @@ const ALLOWED_SETTINGS_PUT_FIELDS = [
   "setupGuideDismissed",
   "setupGuideShowOnDashboard",
   "privacyTier",
+  "aiParsingEnabled",
 ] as const satisfies readonly (keyof UserSettingsPutBody)[]
 
 const userSettingsSelect = {
@@ -137,6 +139,8 @@ const userSettingsSelect = {
   subscriptionTier: true,
   role: true,
   privacyTier: true,
+  privacyTierConsentedAt: true,
+  aiParsingEnabled: true,
   premiumGratisUntil: true,
   premiumTrialUntil: true,
   premiumMembershipUntil: true,
@@ -170,6 +174,10 @@ function serializeUserSettings(user: {
         : (rest.onboardingCompletedAt as string | null | undefined) ?? null,
     setupGuideSnoozedUntil:
       snoozed instanceof Date ? snoozed.toISOString() : snoozed ?? null,
+    privacyTierConsentedAt:
+      rest.privacyTierConsentedAt instanceof Date
+        ? rest.privacyTierConsentedAt.toISOString()
+        : (rest.privacyTierConsentedAt as string | null | undefined) ?? null,
     lastPaydayAt: rest.lastPaydayAt instanceof Date ? rest.lastPaydayAt.toISOString() : rest.lastPaydayAt ?? null,
     estimatedAnnualIncome: serializeDecimal(rest.estimatedAnnualIncome as Prisma.Decimal | null),
     sweepDefaultCapMultiplier: serializeDecimal(rest.sweepDefaultCapMultiplier as Prisma.Decimal | null),
@@ -493,6 +501,11 @@ export async function PUT(req: NextRequest) {
       const rawSnooze = body.setupGuideSnoozedUntil
       data.setupGuideSnoozedUntil =
         rawSnooze === null ? null : new Date(rawSnooze as string)
+      continue
+    }
+    if (field === "privacyTier") {
+      data.privacyTier = body.privacyTier
+      data.privacyTierConsentedAt = new Date()
       continue
     }
     data[field] = body[field]

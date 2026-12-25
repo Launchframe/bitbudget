@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { premiumForbiddenResponse, requirePremiumOrTrial } from "@/lib/subscription"
 import { todayTransactionCalendarDay } from "@/lib/transaction-dates"
+import { aiParsingForbiddenResponse } from "@/lib/ai-parsing-gate"
 import { coerceVoiceAmount, resolveVoiceTransactionDate } from "@/lib/voice-relative-dates"
 
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY
@@ -15,6 +16,9 @@ export async function POST(req: NextRequest) {
   if (!(await requirePremiumOrTrial(session.user.id))) {
     return premiumForbiddenResponse("Voice entry requires premium or an active premium trial")
   }
+
+  const aiForbidden = await aiParsingForbiddenResponse(session.user.id)
+  if (aiForbidden) return aiForbidden
 
   if (!OPENAI_API_KEY) {
     return NextResponse.json(

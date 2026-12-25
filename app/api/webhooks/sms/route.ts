@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { parseSmsTransactionBody } from "@/lib/sms-transaction-parser"
 import { verifyTwilioWebhookSignature } from "@/lib/twilio-webhook-verify"
 
 /**
@@ -6,8 +7,6 @@ import { verifyTwilioWebhookSignature } from "@/lib/twilio-webhook-verify"
  * `assertPremiumTrialInboxAllowed(userId)` for premium-trial users (100/mo cap with email_forward).
  * User resolution from `From` is product-specific; this route currently does not persist SMS yet.
  */
-const OPENAI_API_KEY = process.env.OPENAI_API_KEY
-
 export async function POST(req: NextRequest) {
   const formData = await req.formData()
   const params: Record<string, string> = {}
@@ -41,7 +40,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const parsed = await parseSmsTransaction(body)
+    const parsed = parseSmsTransactionBody(body)
     if (!parsed) {
       return twimlResponse()
     }
@@ -50,53 +49,6 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     console.error("SMS webhook error:", err)
     return twimlResponse()
-  }
-}
-
-async function parseSmsTransaction(
-  smsBody: string,
-): Promise<{ payee: string; amount: number; date: string } | null> {
-  if (!OPENAI_API_KEY) return null
-
-  try {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${OPENAI_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: "gpt-4o-mini",
-        messages: [
-          {
-            role: "system",
-            content:
-              "Extract transaction details from a bank SMS alert. Respond ONLY with valid JSON.",
-          },
-          {
-            role: "user",
-            content: `Extract from this bank SMS alert: "${smsBody}"\n\nReturn JSON: {"payee":"<string>","amount":<number>,"date":"<YYYY-MM-DD>"}`,
-          },
-        ],
-        max_tokens: 100,
-        temperature: 0,
-      }),
-    })
-
-    if (!res.ok) return null
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    }
-    const text = data.choices?.[0]?.message?.content?.trim() ?? ""
-    const jsonMatch = text.match(/\{[\s\S]*\}/)
-    if (!jsonMatch) return null
-    return JSON.parse(jsonMatch[0]) as {
-      payee: string
-      amount: number
-      date: string
-    }
-  } catch {
-    return null
   }
 }
 
