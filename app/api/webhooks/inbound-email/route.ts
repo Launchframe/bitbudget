@@ -159,7 +159,11 @@ export async function POST(req: NextRequest) {
             data: {
               userId: user.id,
               source: "email_statement",
-              institutionName: result.institutionName ?? null,
+              institutionName:
+                result.institutionName != null
+                  ? encryptFieldForUser(result.institutionName, keyRow.publicKey) ??
+                    result.institutionName
+                  : null,
               format: result.format,
               transactions: encryptedTransactions as unknown as never,
               dateFrom: dates[0] ?? null,

@@ -58,6 +58,7 @@ import {
   clearDb,
   dayBeforeIsoDate,
   decryptAndPersistUndecrypted,
+  decryptCachedForDisplay,
   deleteCachedTransaction,
   getAllCached,
   getCachedCount,
@@ -274,6 +275,10 @@ interface AppContextValue {
   refreshData: () => Promise<void>
   clearLocalTransactionCache: () => Promise<void>
   encryptForStorage: (plaintext: string) => Promise<string>
+  /** Active privacy secret key for client-side decrypt helpers (null when locked). */
+  getPrivacySecretKey: () => Uint8Array | null
+  /** Recipient public key for client-side encrypt helpers (null when locked). */
+  getPrivacyPublicKey: () => Uint8Array | null
   /**
    * Build a per-import HMAC dedupe-key computer from the cached privacy-key seed,
    * or null if the session is locked. Create one per import and reuse across chunks.
@@ -809,7 +814,10 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
             fullIdbHydratedRef.current = true
             return
           }
-          const rem = await getRemainingCached(userId, cutoff)
+          let rem = await getRemainingCached(userId, cutoff)
+          if (secretKey) {
+            rem = await decryptCachedForDisplay(rem, secretKey)
+          }
           setState(prev => ({
             ...prev,
             transactions: mergeTransactionBatch(prev.transactions, rem),
@@ -989,7 +997,10 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
           if (key) {
             await decryptAndPersistUndecrypted(uid, key)
           }
-          const recentRows = await getRecentCached(uid, RECENT_TXN_WINDOW_DAYS)
+          let recentRows = await getRecentCached(uid, RECENT_TXN_WINDOW_DAYS)
+          if (key) {
+            recentRows = await decryptCachedForDisplay(recentRows, key)
+          }
           setState(prev => ({
             ...prev,
             transactions: mergeTransactionBatch(prev.transactions, recentRows),
@@ -1576,6 +1587,9 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
     return encryptFieldAsymmetric(plaintext, publicKeyRef.current)
   }, [])
 
+  const getPrivacySecretKey = useCallback(() => privacyKeyRef.current, [])
+  const getPrivacyPublicKey = useCallback(() => publicKeyRef.current, [])
+
   const makeImportDedupeKeyComputer = useCallback((): DedupeKeyComputer | null => {
     const key = privacyKeyRef.current
     if (!key) return null
@@ -1862,6 +1876,8 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
         refreshData,
         clearLocalTransactionCache,
         encryptForStorage,
+        getPrivacySecretKey,
+        getPrivacyPublicKey,
         makeImportDedupeKeyComputer,
         logout,
         isAdmin: userRole === "admin",

@@ -10,6 +10,17 @@ export function routeByConfidence(confidence: number): "live" | "pending" {
   return confidence >= HIGH_CONFIDENCE_THRESHOLD ? "live" : "pending"
 }
 
+export class EncryptionSetupRequiredError extends Error {
+  readonly code = "ENCRYPTION_SETUP_REQUIRED" as const
+
+  constructor() {
+    super(
+      "Complete security setup before ingesting transactions with encrypted payee or note fields.",
+    )
+    this.name = "EncryptionSetupRequiredError"
+  }
+}
+
 interface ParsedTransaction {
   payee: string
   amount: number
@@ -22,6 +33,18 @@ interface ParsedTransaction {
   tags?: string | null
 }
 
+function requireEncryptedField(
+  text: string | null | undefined,
+  publicKey: string | null | undefined,
+): string | null {
+  const encrypted = encryptFieldForUser(text, publicKey)
+  if (encrypted == null && text != null && String(text).trim() !== "") {
+    throw new EncryptionSetupRequiredError()
+  }
+  if (encrypted == null) return null
+  return encrypted
+}
+
 export async function routeTransaction(
   userId: string,
   parsed: ParsedTransaction
@@ -31,10 +54,21 @@ export async function routeTransaction(
     select: { publicKey: true },
   })
 
+  if (!user?.publicKey?.trim()) {
+    const hasSensitiveText =
+      String(parsed.payee ?? "").trim() !== "" ||
+      (parsed.notes != null && String(parsed.notes).trim() !== "")
+    if (hasSensitiveText) {
+      throw new EncryptionSetupRequiredError()
+    }
+  }
+
   const encryptedPayee =
-    encryptFieldForUser(parsed.payee, user?.publicKey) ?? parsed.payee
+    requireEncryptedField(parsed.payee, user?.publicKey) ?? parsed.payee
   const encryptedNotes =
-    encryptFieldForUser(parsed.notes, user?.publicKey) ?? parsed.notes ?? null
+    requireEncryptedField(parsed.notes, user?.publicKey) ??
+    parsed.notes ??
+    null
 
   const route = routeByConfidence(parsed.confidence)
 

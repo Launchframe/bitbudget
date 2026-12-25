@@ -3,6 +3,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
 vi.mock("@/lib/db", () => ({
   prisma: {
+    user: {
+      findUnique: vi.fn(),
+    },
     payeeEnvelopeMapping: {
       findUnique: vi.fn(),
       findFirst: vi.fn(),
@@ -57,9 +60,14 @@ describe("hashPayee", () => {
   })
 })
 
+function mockUserPublicKey(pk: string | null = "pk-test") {
+  vi.mocked(prisma.user.findUnique).mockResolvedValue({ publicKey: pk } as never)
+}
+
 describe("matchByHistory", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockUserPublicKey()
     const aliasFind = prisma.payeeDisplayAlias.findMany as ReturnType<typeof vi.fn>
     aliasFind.mockResolvedValue([])
   })
@@ -114,6 +122,7 @@ describe("matchEnvelope", () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    mockUserPublicKey()
     vi.stubGlobal("fetch", fetchMock)
     process.env.OPENAI_API_KEY = "test-key-should-never-be-used"
     const aliasFind = prisma.payeeDisplayAlias.findMany as ReturnType<typeof vi.fn>
@@ -137,6 +146,7 @@ describe("matchEnvelope", () => {
 describe("recordPayeeMapping", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockUserPublicKey()
     const upsert = prisma.payeeEnvelopeMapping.upsert as ReturnType<typeof vi.fn>
     upsert.mockResolvedValue({})
   })
@@ -153,6 +163,7 @@ describe("recordPayeeMapping", () => {
 describe("recordPayeeAliasAndMapping", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockUserPublicKey()
     const upsertMap = prisma.payeeEnvelopeMapping.upsert as ReturnType<typeof vi.fn>
     upsertMap.mockResolvedValue({})
     const upsertAlias = prisma.payeeDisplayAlias.upsert as ReturnType<typeof vi.fn>

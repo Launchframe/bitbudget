@@ -286,13 +286,25 @@ export async function setMemo(userId: string, memoKey: string, value: unknown): 
   }
 }
 
+/** Store ciphertext in IDB; never persist decrypted payee/notes at rest. */
+export function relockCachedRow(row: CachedTransaction): CachedTransaction {
+  if (!row.isDecrypted) return row
+  return {
+    ...row,
+    payee: ENCRYPTED_DISPLAY,
+    notes: row.serverNotes ? ENCRYPTED_DISPLAY : null,
+    isDecrypted: false,
+  }
+}
+
 export async function putMany(userId: string, txns: CachedTransaction[]): Promise<void> {
   if (txns.length === 0) return
   const db = await openTxnDb(userId)
   if (!db) return
+  const stored = txns.map(relockCachedRow)
   try {
     const tx = db.transaction("transactions", "readwrite")
-    await Promise.all([...txns.map((t) => tx.store.put(t)), tx.done])
+    await Promise.all([...stored.map((t) => tx.store.put(t)), tx.done])
   } finally {
     db.close()
   }
@@ -618,20 +630,25 @@ function cachedUndecryptedToApiRow(c: CachedTransaction): ApiTransactionRow {
 }
 
 /**
- * Decrypt rows that were stored ciphertext-only (locked session) and persist cleartext to IndexedDB.
- * Tradeoff: cleartext survives tab close until logout/clear cache; mitigations — we do not hydrate
- * from cache while the session is PIN-locked without a key, and `logout` deletes the DB.
+ * Decrypt cached rows for in-memory display. IndexedDB rows stay ciphertext-only.
  */
+export async function decryptCachedForDisplay(
+  rows: CachedTransaction[],
+  secretKey: Uint8Array,
+): Promise<CachedTransaction[]> {
+  if (rows.length === 0) return []
+  const apiRows = rows.map(cachedUndecryptedToApiRow)
+  return decryptBatch(apiRows, secretKey)
+}
+
+/** @deprecated Use {@link decryptCachedForDisplay}; IDB no longer stores cleartext. */
 export async function decryptAndPersistUndecrypted(
   userId: string,
   secretKey: Uint8Array,
 ): Promise<CachedTransaction[]> {
   const undec = await getUndecrypted(userId)
-  if (undec.length === 0) return []
-  const apiRows = undec.map(cachedUndecryptedToApiRow)
-  const decrypted = await decryptBatch(apiRows, secretKey)
-  await putMany(userId, decrypted)
-  return decrypted
+  const all = undec.length > 0 ? undec : await getAllCached(userId)
+  return decryptCachedForDisplay(all, secretKey)
 }
 
 export async function processApiTransactions(
