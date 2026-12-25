@@ -1,5 +1,7 @@
 "use client"
 
+import { useEffect } from "react"
+import { isFullE2eeFeatureEnabledClient } from "@/lib/full-e2ee-feature-client"
 import {
   PRIVACY_TIER_FULL_E2EE,
   PRIVACY_TIER_STANDARD,
@@ -14,7 +16,16 @@ type Props = {
 }
 
 export function OnboardingPrivacyTierCard({ value, onChange, disabled }: Props) {
-  const options: PrivacyTier[] = [PRIVACY_TIER_STANDARD, PRIVACY_TIER_FULL_E2EE]
+  const showFullE2ee = isFullE2eeFeatureEnabledClient()
+  const options: PrivacyTier[] = showFullE2ee
+    ? [PRIVACY_TIER_STANDARD, PRIVACY_TIER_FULL_E2EE]
+    : [PRIVACY_TIER_STANDARD]
+
+  useEffect(() => {
+    if (!showFullE2ee && value === PRIVACY_TIER_FULL_E2EE) {
+      onChange(PRIVACY_TIER_STANDARD)
+    }
+  }, [showFullE2ee, value, onChange])
   return (
     <div className="space-y-3 rounded-lg border border-border bg-card p-4">
       <div>

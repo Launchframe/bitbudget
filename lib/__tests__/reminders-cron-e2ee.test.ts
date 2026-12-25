@@ -48,7 +48,7 @@ describe("reminders cron vs synthetic/future createdAt", () => {
     expect(call?.where?.privacyTier?.not).toBe(PRIVACY_TIER_FULL_E2EE)
   })
 
-  it("does not count E2EE ciphertext rows toward today's activity", async () => {
+  it("counts only plaintext Transaction rows created today (no encryptionVersion filter)", async () => {
     vi.mocked(prisma.user.findMany).mockResolvedValue([
       {
         id: "u1",
@@ -66,9 +66,10 @@ describe("reminders cron vs synthetic/future createdAt", () => {
     await GET(req as never)
     const countFilter = (
       vi.mocked(prisma.user.findMany).mock.calls[0]?.[0] as {
-        select?: { _count?: { select?: { transactions?: { where?: { encryptionVersion?: number } } } } }
+        select?: { _count?: { select?: { transactions?: { where?: Record<string, unknown> } } } }
       }
     )?.select?._count?.select?.transactions?.where
-    expect(countFilter?.encryptionVersion).toBe(0)
+    expect(countFilter?.encryptionVersion).toBeUndefined()
+    expect(countFilter?.createdAt).toBeDefined()
   })
 })

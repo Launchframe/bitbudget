@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }))
 vi.mock("@/lib/db", () => ({
   prisma: {
+    user: { findUnique: vi.fn().mockResolvedValue({ privacyTier: "standard" }) },
     envelope: { findMany: vi.fn(), create: vi.fn() },
     transaction: { createMany: vi.fn() },
     envelopeFundingBatch: { create: vi.fn(), delete: vi.fn() },

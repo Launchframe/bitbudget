@@ -26,6 +26,15 @@ import {
 } from "@/lib/premium-renewal-server"
 import { validateDecimal12_2, validateDecimal4_2Positive } from "@/lib/decimal-validation"
 import { isPrivacyTier } from "@/lib/privacy-tier"
+import {
+  assertFullE2eeTierAllowedForUser,
+  FullE2eeFeatureDisabledError,
+  isFullE2eeFeatureEnabledForUser,
+} from "@/lib/full-e2ee-feature"
+import {
+  assertPrivacyTierChangeAllowed,
+  PrivacyTierMigrationRequiredError,
+} from "@/lib/privacy-tier-change"
 import { booleanSettingsFieldError, setupGuideSnoozedUntilError } from "@/lib/user-settings-validation"
 
 /** JSON body for PUT: only these keys are read; extra keys are ignored. */
@@ -290,6 +299,7 @@ export async function GET() {
     dailyCadenceAllowed: isDailyPayCadenceAllowed(),
     premiumRenewalPrompt,
     premiumExpiredBanner,
+    fullE2eeFeatureEnabled: isFullE2eeFeatureEnabledForUser(session.user.email),
   })
 }
 
@@ -440,6 +450,28 @@ export async function PUT(req: NextRequest) {
 
   if (body.privacyTier !== undefined && !isPrivacyTier(body.privacyTier)) {
     return NextResponse.json({ error: "Invalid privacyTier" }, { status: 400 })
+  }
+
+  if (body.privacyTier !== undefined) {
+    const tierUser = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { privacyTier: true, email: true },
+    })
+    try {
+      assertFullE2eeTierAllowedForUser(
+        tierUser?.email ?? session.user.email ?? null,
+        body.privacyTier,
+      )
+      await assertPrivacyTierChangeAllowed(userId, tierUser?.privacyTier, body.privacyTier)
+    } catch (e) {
+      if (e instanceof PrivacyTierMigrationRequiredError) {
+        return NextResponse.json({ error: e.message, code: e.code }, { status: 409 })
+      }
+      if (e instanceof FullE2eeFeatureDisabledError) {
+        return NextResponse.json({ error: e.message, code: e.code }, { status: 403 })
+      }
+      throw e
+    }
   }
 
   // Never allow encryptedPrivacyKey / privacyKeySalt via this route — use POST /api/user/encryption

@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto"
 import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/db"
+import { guardUserPlaintextTransactionWrite } from "@/lib/transaction-tier-router"
 import { getBtcPriceForDate, usdToSats } from "@/lib/btc-price"
 import {
   DEFICIT_COVER_FROM_SAVINGS_LABEL,
@@ -71,6 +72,7 @@ export async function sweepDiscretionaryEnvelopesForUser(
   userId: string,
   runDateUtc?: Date,
 ): Promise<number> {
+  await guardUserPlaintextTransactionWrite(userId)
   const now = runDateUtc ?? new Date()
   if (!isBudgetAllocationDay(now)) return 0
 
@@ -288,6 +290,7 @@ export async function createManualEnvelopeSweep(
   rawEntries: ManualSweepEntry[],
   runDateUtc?: Date,
 ): Promise<number> {
+  await guardUserPlaintextTransactionWrite(userId)
   const now = runDateUtc ?? new Date()
   const entries = rawEntries
     .map((e) => ({
@@ -387,6 +390,7 @@ export async function createManualDeficitCover(
   rawEntries: ManualDeficitCoverEntry[],
   runDateUtc?: Date,
 ): Promise<number> {
+  await guardUserPlaintextTransactionWrite(userId)
   const now = runDateUtc ?? new Date()
   const monthKey = monthKeyFromDate(now)
 

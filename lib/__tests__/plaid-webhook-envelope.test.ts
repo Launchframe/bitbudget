@@ -26,8 +26,10 @@ vi.mock("@/lib/db", () => ({
       update: vi.fn(),
     },
     plaidImportedTransaction: {
+      findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn(),
-      delete: vi.fn(),
+      update: vi.fn(),
+      deleteMany: vi.fn(),
     },
   },
 }))
@@ -51,6 +53,7 @@ describe("Plaid webhook envelope routing", () => {
     vi.clearAllMocks()
     vi.stubGlobal("fetch", fetchMock)
     process.env.PLAID_WEBHOOK_SECRET = "test-secret"
+    process.env.PLAID_IMPORT_HMAC_SECRET = "test-plaid-hmac"
     process.env.OPENAI_API_KEY = "should-not-be-used"
 
     const findUnique = prisma.plaidItem.findUnique as ReturnType<typeof vi.fn>
@@ -63,6 +66,8 @@ describe("Plaid webhook envelope routing", () => {
     })
     const createClaim = prisma.plaidImportedTransaction.create as ReturnType<typeof vi.fn>
     createClaim.mockResolvedValue({ id: "claim-1" })
+    const findFirstClaim = prisma.plaidImportedTransaction.findFirst as ReturnType<typeof vi.fn>
+    findFirstClaim.mockResolvedValue(null)
     const updateItem = prisma.plaidItem.update as ReturnType<typeof vi.fn>
     updateItem.mockResolvedValue({})
 

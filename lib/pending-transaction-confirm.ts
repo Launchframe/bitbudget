@@ -1,6 +1,14 @@
 import type { PendingTransaction } from "@prisma/client"
 import { prisma } from "@/lib/db"
 import { getBtcPriceForDate, usdToSats } from "@/lib/btc-price"
+import { CLIENT_PAYLOAD_ENCRYPTION_VERSION } from "@/lib/client-encrypted-payload"
+import { resolveSyntheticCreatedAt } from "@/lib/synthetic-created-at"
+import {
+  generateRandomTransactionId,
+  isRandomTransactionId,
+  validateTransactionEncryptedPayload,
+} from "@/lib/transaction-record-crypto"
+import { guardUserPlaintextTransactionWrite } from "@/lib/transaction-tier-router"
 
 export type ConfirmPendingOverrides = {
   envelopeId?: string
@@ -25,6 +33,23 @@ export type ConfirmedPendingTransaction = {
   notes: string | null
   satsAmount: number | null
   recurringId: string | null
+}
+
+export type ConfirmedEncryptedPendingTransaction = {
+  id: string
+  encryptedPayload: string
+  encryptionVersion: number
+  createdAt: string
+  updatedAt: string
+}
+
+export type EncryptedPendingConfirmBody = {
+  /** Pending row id to remove */
+  id: string
+  encryptedPayload: string
+  encryptionVersion: number
+  /** Optional encrypted transaction row id */
+  transactionId?: string
 }
 
 function parseTagsJson(raw: string): string[] {
@@ -75,12 +100,55 @@ function resolveConfirmFields(
 }
 
 /**
+ * Atomically removes an encrypted pending row and creates an encrypted transaction.
+ */
+export async function confirmEncryptedPendingTransactionAtomic(
+  userId: string,
+  pendingId: string,
+  body: EncryptedPendingConfirmBody,
+): Promise<ConfirmedEncryptedPendingTransaction | null> {
+  if (!validateTransactionEncryptedPayload(body.encryptedPayload)) {
+    throw new Error("Invalid encryptedPayload")
+  }
+  if (body.encryptionVersion < CLIENT_PAYLOAD_ENCRYPTION_VERSION) {
+    throw new Error("Unsupported encryptionVersion")
+  }
+  const txnId = body.transactionId
+  if (txnId && !isRandomTransactionId(txnId)) {
+    throw new Error("Encrypted transaction id must be a random UUID")
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const removed = await tx.encryptedPendingTransaction.deleteMany({
+      where: { id: pendingId, userId },
+    })
+    if (removed.count !== 1) return null
+
+    const createdAt = resolveSyntheticCreatedAt({ coarsenToUtcDay: true })
+    const updatedAt = resolveSyntheticCreatedAt({ explicit: createdAt })
+    const row = await tx.encryptedTransaction.create({
+      data: {
+        id: txnId ?? generateRandomTransactionId(),
+        userId,
+        encryptedPayload: body.encryptedPayload,
+        encryptionVersion: body.encryptionVersion,
+        createdAt,
+        updatedAt,
+      },
+    })
+    return {
+      id: row.id,
+      encryptedPayload: row.encryptedPayload,
+      encryptionVersion: row.encryptionVersion,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    }
+  })
+}
+
+/**
  * Atomically removes a pending row and creates the expense transaction.
  * Concurrent confirms for the same pending id create at most one transaction.
- *
- * For efficiency, pre-fetch the BTC price before calling and pass it as
- * `overrides.btcPrice` — this keeps the DB transaction short and matches the
- * pattern used in envelope-sweep.ts.
  */
 export async function confirmPendingTransactionAtomic(
   userId: string,
@@ -88,6 +156,8 @@ export async function confirmPendingTransactionAtomic(
   envelopeId: string,
   overrides: ConfirmPendingOverrides = {},
 ): Promise<ConfirmedPendingTransaction | null> {
+  await guardUserPlaintextTransactionWrite(userId)
+
   return prisma.$transaction(async (tx) => {
     const pending = await tx.pendingTransaction.findFirst({
       where: { id: pendingId, userId },
@@ -109,8 +179,6 @@ export async function confirmPendingTransactionAtomic(
       finalTags,
     } = resolveConfirmFields(pending, overrides)
 
-    // Use a pre-fetched price when available so we don't hold the connection
-    // open while querying the price cache (or making an HTTP fallback request).
     const btcPrice =
       overrides.btcPrice !== undefined
         ? overrides.btcPrice

@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/db"
+import { guardUserPlaintextTransactionWrite } from "@/lib/transaction-tier-router"
 import { getBtcPriceForDate, usdToSats } from "@/lib/btc-price"
 import {
   ENVELOPE_FUNDING_BATCH_KIND_FUND,
@@ -385,6 +386,7 @@ export function dedupeImportEntriesByPeriod(
 
 /** Import historical or current income entries. Returns transactions created. */
 export async function processIncomeImport(input: ProcessIncomeImportInput): Promise<number> {
+  await guardUserPlaintextTransactionWrite(input.userId)
   const pk = input.publicKey?.trim()
   if (!pk) return 0
 
