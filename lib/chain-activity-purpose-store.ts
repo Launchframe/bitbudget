@@ -4,6 +4,7 @@
  * the same send is not posted twice. Cleared on logout with wallet watches.
  */
 
+import { isValidBitcoinTxid } from "@/lib/esplora-address"
 import type { ChainActivityPurpose } from "@/lib/wallet-confirmed-sats"
 
 export const CHAIN_ACTIVITY_PURPOSE_STORAGE_KEY = "bitbudget-chain-activity-purpose"
@@ -27,6 +28,20 @@ const EMPTY: PurposeMap = Object.freeze({})
 let cachedKey: string | null = null
 let cachedRaw: string | null | undefined
 let cachedMap: PurposeMap = EMPTY
+/** Incremented on logout clears so late in-flight writes are ignored. */
+let purposeWriteGeneration = 0
+
+export interface ChainActivityPurposeWriteGuard {
+  writeGeneration: number
+}
+
+export function getChainActivityPurposeWriteGeneration(): number {
+  return purposeWriteGeneration
+}
+
+export function beginChainActivityPurposeWrite(): ChainActivityPurposeWriteGuard {
+  return { writeGeneration: purposeWriteGeneration }
+}
 
 export function subscribeChainActivityPurpose(listener: Listener): () => void {
   const wasEmpty = listeners.size === 0
@@ -74,12 +89,15 @@ export function setChainActivityPurpose(
   userId: string | null,
   txid: string,
   entry: ChainActivityPurposeEntry,
+  guard?: ChainActivityPurposeWriteGuard,
 ): void {
-  if (!userId || !txid.trim()) return
+  if (guard != null && guard.writeGeneration !== purposeWriteGeneration) return
+  const normalized = txid.trim()
+  if (!userId || !isValidBitcoinTxid(normalized)) return
   if (!isPurpose(entry.purpose)) return
   const next: PurposeMap = {
     ...getChainActivityPurposeSnapshot(userId),
-    [txid.trim()]: {
+    [normalized]: {
       purpose: entry.purpose,
       ...(typeof entry.transactionId === "string" && entry.transactionId
         ? { transactionId: entry.transactionId }
@@ -89,8 +107,19 @@ export function setChainActivityPurpose(
   writePurposeMap(userId, next)
 }
 
+/** Complete a spend mark after `addTransaction`; honors logout generation guards. */
+export function completeChainActivityPurposeWrite(
+  userId: string | null,
+  txid: string,
+  entry: ChainActivityPurposeEntry,
+  guard: ChainActivityPurposeWriteGuard,
+): void {
+  setChainActivityPurpose(userId, txid, entry, guard)
+}
+
 /** Logout: drop every account's purpose map from this browser. */
 export function clearAllChainActivityPurposes(): void {
+  purposeWriteGeneration++
   cachedKey = null
   cachedRaw = undefined
   cachedMap = EMPTY
@@ -143,7 +172,7 @@ function parsePurposeMap(raw: string | null): PurposeMap {
   if (!purposes || typeof purposes !== "object") return EMPTY
   const out: PurposeMap = {}
   for (const [txid, value] of Object.entries(purposes as Record<string, unknown>)) {
-    if (!txid || typeof txid !== "string") continue
+    if (!txid || typeof txid !== "string" || !isValidBitcoinTxid(txid)) continue
     if (!value || typeof value !== "object") continue
     const purpose = (value as { purpose?: unknown }).purpose
     if (!isPurpose(purpose)) continue
