@@ -35,7 +35,13 @@ describe("onboarding envelope sync/display", () => {
   })
 
   it("withSystemSavingsDraftForSync appends Savings for sync", () => {
-    const out = withSystemSavingsDraftForSync(
+    type Draft = {
+      id?: string
+      name: string
+      color: string
+      monthlyAllotment: number
+    }
+    const out = withSystemSavingsDraftForSync<Draft>(
       [{ name: "Rent", color: "#F7931A", monthlyAllotment: 100 }],
       { id: "sav", color: "#22C55E", icon: null },
     )

@@ -48,6 +48,7 @@ const PAYDAY_UTC = new Date(Date.UTC(2026, 4, 15, 12, 0, 0))
 const BUDGET_DAY_UTC = new Date(Date.UTC(2026, 5, 1, 12, 0, 0))
 
 const CRON_USER_FIELDS = {
+  privacyTier: "standard" as const,
   payCadence: "bimonthly" as const,
   payDays: [1, 15],
   payDayOfWeek: null as number | null,

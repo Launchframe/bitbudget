@@ -249,6 +249,7 @@ describe("processAllRecurringFundingRules", () => {
           grossUsd: 500,
         },
         nextRunAt: asOf,
+        user: { privacyTier: "standard" },
       },
       {
         id: "rule-2",
@@ -260,6 +261,7 @@ describe("processAllRecurringFundingRules", () => {
           entries: [{ envelopeId: "env-x", deltaUsd: 10 }],
         },
         nextRunAt: asOf,
+        user: { privacyTier: "standard" },
       },
     ] as never)
 
