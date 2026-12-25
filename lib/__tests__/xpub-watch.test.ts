@@ -106,7 +106,7 @@ describe("gapScanWatchAddresses", () => {
 })
 
 describe("discoverWatchAddresses / bare xpub", () => {
-  it("falls back to P2PKH when native segwit shows no on-chain use", async () => {
+  it("includes P2PKH addresses when native segwit shows no on-chain use", async () => {
     const legacyAddr = deriveWatchAddressAt(TEST_XPUB, 0, 0, "p2pkh")
     const fetchFn = esploraAddressMock({
       used: (address) => address === legacyAddr,
@@ -116,7 +116,6 @@ describe("discoverWatchAddresses / bare xpub", () => {
       gapLimit: 3,
       maxIndex: 20,
     })
-    expect(result.scriptType).toBe("p2pkh")
     expect(result.addresses).toContain(legacyAddr)
   })
 })

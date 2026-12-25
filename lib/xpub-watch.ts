@@ -33,6 +33,13 @@ const XPUB_VERSION = new Uint8Array([0x04, 0x88, 0xb2, 0x1e])
 
 export type XpubScriptType = "p2wpkh" | "p2sh-p2wpkh" | "p2pkh"
 
+/** Bare `xpub` may map to several script types; probe all every refresh (no pinning from dust). */
+export const BARE_XPUB_SCRIPT_PROBE_ORDER: readonly XpubScriptType[] = [
+  "p2wpkh",
+  "p2pkh",
+  "p2sh-p2wpkh",
+]
+
 export interface ParsedAccountXpub {
   /** Normalized descriptor stored on the watch (original trimmed string). */
   descriptor: string
@@ -258,25 +265,44 @@ export async function gapScanWatchAddresses(
   return { addresses: combined, anyUsed, scriptType }
 }
 
+function unionGapScanAddresses(parts: readonly GapScanResult[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const part of parts) {
+    for (const address of part.addresses) {
+      if (seen.has(address)) continue
+      seen.add(address)
+      out.push(address)
+    }
+  }
+  return out
+}
+
 /**
- * Discover addresses for an account xpub. Bare `xpub` keys probe legacy P2PKH when
- * native segwit derivation shows no on-chain use.
+ * Discover addresses for an account xpub. Bare `xpub` keys probe native segwit,
+ * legacy P2PKH, and nested P2SH-P2WPKH on every scan so unsolicited dust on one
+ * type cannot hide balances on another.
  */
 export async function discoverWatchAddresses(
   descriptor: string,
   init?: XpubScanInit,
 ): Promise<GapScanResult> {
   const trimmed = descriptor.trim()
-  const primary = await gapScanWatchAddresses(descriptor, init)
   const prefix = trimmed.slice(0, 4).toLowerCase()
-  if (prefix !== "xpub" || primary.anyUsed) return primary
+  if (prefix !== "xpub") {
+    return gapScanWatchAddresses(descriptor, init)
+  }
 
-  const legacy = await gapScanWatchAddresses(descriptor, {
-    ...init,
-    scriptType: "p2pkh",
-  })
-  if (legacy.anyUsed) return legacy
-  return primary
+  const scans: GapScanResult[] = []
+  for (const scriptType of BARE_XPUB_SCRIPT_PROBE_ORDER) {
+    scans.push(await gapScanWatchAddresses(descriptor, { ...init, scriptType }))
+  }
+  const anyUsed = scans.some((scan) => scan.anyUsed)
+  return {
+    addresses: unionGapScanAddresses(scans),
+    anyUsed,
+    scriptType: "p2wpkh",
+  }
 }
 
 async function addressesForXpubFetch(
