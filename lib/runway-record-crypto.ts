@@ -150,6 +150,29 @@ export function parseEncryptedPutBody(raw: Record<string, unknown>): {
   return { encryptionVersion: 0, encryptedPayload: null }
 }
 
+export function zeroedBtcLoanSensitivePrisma(): Prisma.BtcLoanUpdateInput {
+  return {
+    label: "",
+    principalUsd: new Prisma.Decimal(0),
+    apr: new Prisma.Decimal(0),
+    openedOn: "1970-01-01",
+    maturityOn: "1970-01-01",
+    collateralSats: BigInt(0),
+    lenderSellPriceUsd: new Prisma.Decimal(0),
+    payoffStyle: "accrued",
+    maturityBillOverrideUsd: null,
+  }
+}
+
+export function zeroedPendingSaleSensitivePrisma(): Prisma.PendingBtcSaleUpdateInput {
+  return {
+    sats: BigInt(0),
+    markPriceUsd: new Prisma.Decimal(0),
+    proceedsUsd: null,
+    linkedTransactionId: null,
+  }
+}
+
 export function zeroedRunwayPlanSensitivePrisma(): Pick<
   Prisma.RunwayPlanUpdateInput,
   | "quitDate"

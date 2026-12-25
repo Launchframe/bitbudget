@@ -1,6 +1,8 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
+import { useApp } from "@/lib/app-context"
+import { buildEncryptedLoanWriteBody } from "@/lib/runway-api-client"
 import {
   Dialog,
   DialogContent,
@@ -47,6 +49,7 @@ export function RunwayLoanDialog({
   /** Optional starting values when arriving from the Runway refill flow. */
   prefill?: { principalUsd?: number; collateralBtc?: number } | null
 }) {
+  const { getPrivacyPublicKey } = useApp()
   const [label, setLabel] = useState("")
   const [principalUsd, setPrincipalUsd] = useState("")
   const [aprPercent, setAprPercent] = useState("")
@@ -126,12 +129,31 @@ export function RunwayLoanDialog({
       setError("Pick when the loan is due.")
       return
     }
+    const pub = getPrivacyPublicKey()
+    const payload = pub
+      ? buildEncryptedLoanWriteBody(
+          {
+            label: body.label,
+            principalUsd: body.principalUsd,
+            aprFraction: body.aprFraction,
+            openedOn: body.openedOn,
+            maturityOn: body.maturityOn,
+            collateralSats: body.collateralSats,
+            lenderSellPriceUsd: body.lenderSellPriceUsd,
+            payoffStyle: body.payoffStyle,
+            maturityBillOverrideUsd: body.maturityBillOverrideUsd ?? null,
+            status: body.status,
+          },
+          pub,
+        )
+      : body
+
     setSaving(true)
     try {
       const res = await fetch("/api/runway/loans", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(payload),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
@@ -156,6 +178,7 @@ export function RunwayLoanDialog({
     payoffStyle,
     onSaved,
     handleOpenChange,
+    getPrivacyPublicKey,
   ])
 
   return (

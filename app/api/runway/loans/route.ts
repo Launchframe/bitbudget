@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { Prisma } from "@prisma/client"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
+import { CLIENT_PAYLOAD_ENCRYPTION_VERSION } from "@/lib/client-encrypted-payload"
 import {
   parseLoanCreateBody,
   parseLoanUpdateBody,
@@ -10,6 +11,7 @@ import {
   validateCalendarDate,
   type LoanUpdateInput,
 } from "@/lib/btc-loan"
+import { parseEncryptedPutBody, zeroedBtcLoanSensitivePrisma } from "@/lib/runway-record-crypto"
 import { evaluateLoan, type LoanPayoffStyle } from "@/lib/loan-health"
 
 /** Default borrow cap / max LTV used for the rollover check in GET summaries. */
@@ -18,6 +20,8 @@ const DEFAULT_BORROW_CAP_FRACTION = 0.5
 /** Shape of a loan row selected from the DB. */
 interface LoanRow {
   id: string
+  encryptedPayload: string | null
+  encryptionVersion: number
   label: string
   principalUsd: Prisma.Decimal
   apr: Prisma.Decimal
@@ -38,6 +42,16 @@ function todayUtcDate(): string {
 
 /** JSON-safe representation of a stored loan (Decimals → numbers, BigInt → number). */
 function serializeLoan(row: LoanRow) {
+  if (row.encryptionVersion >= CLIENT_PAYLOAD_ENCRYPTION_VERSION && row.encryptedPayload) {
+    return {
+      id: row.id,
+      status: row.status,
+      encryptionVersion: row.encryptionVersion,
+      encryptedPayload: row.encryptedPayload,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    }
+  }
   return {
     id: row.id,
     label: row.label,
@@ -149,6 +163,27 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 })
   }
 
+  const bodyObj =
+    typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : null
+  let encryptionVersion = 0
+  let encryptedPayload: string | null = null
+  let zeroed: ReturnType<typeof zeroedBtcLoanSensitivePrisma> | null = null
+  if (bodyObj) {
+    try {
+      const enc = parseEncryptedPutBody(bodyObj)
+      encryptionVersion = enc.encryptionVersion
+      encryptedPayload = enc.encryptedPayload
+      if (encryptionVersion >= CLIENT_PAYLOAD_ENCRYPTION_VERSION) {
+        zeroed = zeroedBtcLoanSensitivePrisma()
+      }
+    } catch {
+      return NextResponse.json(
+        { error: "Encrypted loan payload is invalid. Unlock the app and try again." },
+        { status: 400 },
+      )
+    }
+  }
+
   const parsed = parseLoanCreateBody(raw)
   if (!parsed.ok) {
     return NextResponse.json({ error: parsed.error }, { status: 400 })
@@ -158,19 +193,24 @@ export async function POST(req: NextRequest) {
   const created = (await prisma.btcLoan.create({
     data: {
       userId,
-      label: v.label,
-      principalUsd: new Prisma.Decimal(v.principalUsd),
-      apr: new Prisma.Decimal(v.aprFraction),
-      openedOn: v.openedOn,
-      maturityOn: v.maturityOn,
-      collateralSats: BigInt(v.collateralSats),
-      lenderSellPriceUsd: new Prisma.Decimal(v.lenderSellPriceUsd),
-      payoffStyle: v.payoffStyle,
-      maturityBillOverrideUsd:
-        v.maturityBillOverrideUsd == null
-          ? null
-          : new Prisma.Decimal(v.maturityBillOverrideUsd),
       status: v.status,
+      encryptedPayload,
+      encryptionVersion,
+      ...(zeroed ??
+        ({
+          label: v.label,
+          principalUsd: new Prisma.Decimal(v.principalUsd),
+          apr: new Prisma.Decimal(v.aprFraction),
+          openedOn: v.openedOn,
+          maturityOn: v.maturityOn,
+          collateralSats: BigInt(v.collateralSats),
+          lenderSellPriceUsd: new Prisma.Decimal(v.lenderSellPriceUsd),
+          payoffStyle: v.payoffStyle,
+          maturityBillOverrideUsd:
+            v.maturityBillOverrideUsd == null
+              ? null
+              : new Prisma.Decimal(v.maturityBillOverrideUsd),
+        } satisfies Prisma.BtcLoanCreateInput)),
     },
   })) as LoanRow
 
