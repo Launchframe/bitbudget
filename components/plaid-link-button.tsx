@@ -5,12 +5,13 @@ import { useApp } from "@/lib/app-context"
 import { ONBOARDING_SESSION_STORAGE_KEY } from "@/lib/onboarding-session"
 import { PlaidConnectRetryDialog } from "@/components/plaid-connect-retry-dialog"
 import { plaidConnectFailureMessage, plaidLinkExitErrorMessage } from "@/lib/plaid-link-feedback"
+import {
+  buildPlaidConnectSuccessPayload,
+  type PlaidConnectSuccessPayload,
+} from "@/lib/plaid-connect-success-payload"
 import { Building2, Loader2 } from "lucide-react"
 
-export interface PlaidConnectSuccessPayload {
-  institutionName: string
-  accounts: { accountName: string; mask: string | null; type: string }[]
-}
+export type { PlaidConnectSuccessPayload } from "@/lib/plaid-connect-success-payload"
 
 interface PlaidLinkExitError {
   error_code?: string
@@ -25,7 +26,10 @@ declare global {
         token: string
         onSuccess: (
           public_token: string,
-          metadata: { institution?: { name: string } },
+          metadata: {
+            institution?: { name?: string }
+            accounts?: Array<{ name?: string; mask?: string | null; type?: string }>
+          },
         ) => void
         onExit: (err: PlaidLinkExitError | null, metadata: unknown) => void
         onEvent?: (eventName: string, metadata: unknown) => void
@@ -125,7 +129,10 @@ export function PlaidLinkButton({ onConnected, align = "end" }: PlaidLinkButtonP
         token: link_token,
         onSuccess: async (
           public_token: string,
-          metadata: { institution?: { name: string } },
+          metadata: {
+            institution?: { name?: string }
+            accounts?: Array<{ name?: string; mask?: string | null; type?: string }>
+          },
         ) => {
           let exchangeCompleted = false
           try {
@@ -139,8 +146,6 @@ export function PlaidLinkButton({ onConnected, align = "end" }: PlaidLinkButtonP
             })
             const raw = await ex.text()
             let exchangeBody: {
-              institutionName?: string | null
-              accounts?: PlaidConnectSuccessPayload["accounts"]
               referralActivated?: boolean
               referralTrialMonths?: number | null
               error?: string
@@ -180,13 +185,10 @@ export function PlaidLinkButton({ onConnected, align = "end" }: PlaidLinkButtonP
               /* ignore */
             }
 
-            const payload: PlaidConnectSuccessPayload = {
-              institutionName:
-                exchangeBody.institutionName?.trim() ||
-                metadata.institution?.name?.trim() ||
-                "Your bank",
-              accounts: Array.isArray(exchangeBody.accounts) ? exchangeBody.accounts : [],
-            }
+            const payload = buildPlaidConnectSuccessPayload({
+              institution: metadata.institution,
+              accounts: metadata.accounts,
+            })
 
             if (onConnected) {
               await onConnected(payload)

@@ -5,6 +5,7 @@ import {
   EXCLUDED_FIELD_NAMES,
   PLAINTEXT_SENSITIVE_ALLOWLIST,
   SENSITIVE_FIELD_NAME_PATTERNS,
+  SERVER_ENCRYPTED_FIELDS,
 } from "@/lib/privacy-schema-allowlist"
 
 export interface SchemaFieldRef {
@@ -102,6 +103,7 @@ export function findUnaccountedSensitiveFields(
     if (isLegacyPayloadShadowField(ref.model, ref.field)) continue
     const key = `${ref.model}.${ref.field}`
     if (CLIENT_ENCRYPTED_FIELDS.has(key)) continue
+    if (SERVER_ENCRYPTED_FIELDS.has(key)) continue
     if (allowPlain.has(key)) continue
     violations.push(ref)
   }

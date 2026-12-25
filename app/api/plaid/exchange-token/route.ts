@@ -5,13 +5,28 @@ import { plaidClient } from "@/lib/plaid"
 import { activateReferral } from "@/lib/referral"
 import { plaidApiErrorMessage } from "@/lib/plaid-link-feedback"
 import { premiumForbiddenResponse, requirePremiumOrTrialOrReferralBankLinkPending } from "@/lib/subscription"
+import {
+  assertPlaidLinkEncryptionPublicKey,
+  InvalidEncryptionPublicKeyError,
+  sealPlaidLabelForUser,
+} from "@/lib/plaid-label-seal"
+import { encryptServerSecret } from "@/lib/server-token-crypto"
+import { EncryptionPublicKeyRequiredError } from "@/lib/transaction-tier-router"
+
+function encryptionSetupResponse(message: string) {
+  return NextResponse.json(
+    { error: "encryption_setup_required", message },
+    { status: 400 },
+  )
+}
 
 export async function POST(req: NextRequest) {
   const session = await auth()
-  if (!session?.user?.id) {
+  const userId = session?.user?.id
+  if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
-  if (!(await requirePremiumOrTrialOrReferralBankLinkPending(session.user.id))) {
+  if (!(await requirePremiumOrTrialOrReferralBankLinkPending(userId))) {
     return premiumForbiddenResponse("Bank sync requires premium, trial, or a pending referral bank link")
   }
 
@@ -32,6 +47,12 @@ export async function POST(req: NextRequest) {
     )
   }
 
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { publicKey: true },
+  })
+  const publicKeyHex = user?.publicKey?.trim() ?? null
+
   try {
     const exchangeResponse =
       await plaidClient.itemPublicTokenExchange({ public_token })
@@ -42,38 +63,85 @@ export async function POST(req: NextRequest) {
       access_token: accessToken,
     })
 
-    const plaidItem = await prisma.plaidItem.create({
-      data: {
-        userId: session.user.id,
-        plaidItemId: itemId,
-        accessToken,
-        institutionName: institution?.name ?? null,
-      },
-    })
-
-    for (const account of accountsResponse.data.accounts) {
-      await prisma.plaidAccount.create({
-        data: {
-          plaidItemId: plaidItem.id,
-          accountName: account.name,
-          mask: account.mask ?? null,
-          type: account.type,
-        },
-      })
+    try {
+      assertPlaidLinkEncryptionPublicKey(publicKeyHex)
+    } catch (e) {
+      if (e instanceof EncryptionPublicKeyRequiredError) {
+        return encryptionSetupResponse(
+          "Complete security setup before linking a bank with institution or account labels.",
+        )
+      }
+      if (e instanceof InvalidEncryptionPublicKeyError) {
+        return encryptionSetupResponse(
+          "Your encryption setup is invalid. Re-run security setup, then try linking again.",
+        )
+      }
+      throw e
     }
 
-    const accounts = accountsResponse.data.accounts.map((account) => ({
-      accountName: account.name,
-      mask: account.mask ?? null,
-      type: account.type,
-    }))
+    let institutionName: string | null
+    try {
+      institutionName = sealPlaidLabelForUser(institution?.name, publicKeyHex)
+    } catch (e) {
+      if (e instanceof EncryptionPublicKeyRequiredError) {
+        return encryptionSetupResponse(
+          "Complete security setup before linking a bank with institution labels.",
+        )
+      }
+      throw e
+    }
 
-    const activation = await activateReferral(session.user.id)
+    const sealedAccounts: {
+      accountName: string
+      mask: string | null
+      type: string
+    }[] = []
+
+    for (const account of accountsResponse.data.accounts) {
+      try {
+        const accountName = sealPlaidLabelForUser(account.name, publicKeyHex) ?? "Account"
+        const mask = sealPlaidLabelForUser(account.mask, publicKeyHex)
+        sealedAccounts.push({
+          accountName,
+          mask,
+          type: account.type,
+        })
+      } catch (e) {
+        if (e instanceof EncryptionPublicKeyRequiredError) {
+          return encryptionSetupResponse(
+            "Complete security setup before linking a bank with account labels.",
+          )
+        }
+        throw e
+      }
+    }
+
+    await prisma.$transaction(async (tx) => {
+      const plaidItem = await tx.plaidItem.create({
+        data: {
+          userId,
+          plaidItemId: itemId,
+          accessToken: encryptServerSecret(accessToken),
+          institutionName,
+        },
+      })
+
+      for (const account of sealedAccounts) {
+        await tx.plaidAccount.create({
+          data: {
+            plaidItemId: plaidItem.id,
+            accountName: account.accountName,
+            mask: account.mask,
+            type: account.type,
+          },
+        })
+      }
+    })
+
+    const activation = await activateReferral(userId)
     return NextResponse.json({
       success: true,
       itemId,
-      institutionName: institution?.name?.trim() || null,
-      accounts,
       referralActivated: activation.didActivate,
       referralTrialMonths: activation.refereeTrialMonths,
     })

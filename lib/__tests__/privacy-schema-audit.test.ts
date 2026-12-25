@@ -9,6 +9,10 @@ import {
   PRIVACY_USAGE,
 } from "@/lib/privacy-policy-content"
 import {
+  CLIENT_ENCRYPTED_FIELDS,
+  SERVER_ENCRYPTED_FIELDS,
+} from "@/lib/privacy-schema-allowlist"
+import {
   findAllowlistPolicyGaps,
   findEncryptedSplitTableViolations,
   findUnaccountedSensitiveFields,
@@ -44,5 +48,10 @@ describe("prisma schema privacy audit", () => {
   it("documents encrypted payee aliases and shortcuts", () => {
     expect(POLICY_BLOB).toMatch(/Payee name mappings/i)
     expect(POLICY_BLOB).toMatch(/transaction shortcuts/i)
+  })
+
+  it("classifies Plaid access tokens as server-encrypted, not client-encrypted", () => {
+    expect(SERVER_ENCRYPTED_FIELDS.has("PlaidItem.accessToken")).toBe(true)
+    expect(CLIENT_ENCRYPTED_FIELDS.has("PlaidItem.accessToken")).toBe(false)
   })
 })

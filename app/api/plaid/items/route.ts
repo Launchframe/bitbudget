@@ -16,7 +16,6 @@ export async function GET() {
       institutionName: true,
       createdAt: true,
       accounts: {
-        orderBy: { accountName: "asc" },
         select: {
           id: true,
           accountName: true,

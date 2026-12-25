@@ -6,6 +6,8 @@ import { prisma } from "@/lib/db"
 import { matchEnvelope } from "@/lib/envelope-matcher"
 import { routeTransaction } from "@/lib/confidence-router"
 import { plaidTransactionIdDigest } from "@/lib/plaid-import-dedupe"
+import { userUsesFullE2eeTransactions } from "@/lib/privacy-tier"
+import { resolveSyntheticCreatedAt } from "@/lib/synthetic-created-at"
 import { Prisma } from "@prisma/client"
 
 export type PlaidSyncAddedTxn = {
@@ -21,12 +23,23 @@ export async function ingestPlaidAddedTransaction(
   userId: string,
   txn: PlaidSyncAddedTxn,
 ): Promise<"processed" | "duplicate" | "routed"> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { privacyTier: true },
+  })
+  const fullE2ee = userUsesFullE2eeTransactions(user?.privacyTier)
+
   const plaidTransactionIdHash = plaidTransactionIdDigest(userId, txn.transaction_id)
   try {
     await prisma.plaidImportedTransaction.create({
       data: {
         userId,
         plaidTransactionIdHash,
+        ...(fullE2ee
+          ? {
+              createdAt: resolveSyntheticCreatedAt({ coarsenToUtcDay: true }),
+            }
+          : {}),
       },
       select: { id: true },
     })

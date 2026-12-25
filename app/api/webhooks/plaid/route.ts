@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/db"
 import { plaidClient } from "@/lib/plaid"
 import { ingestPlaidAddedTransaction } from "@/lib/plaid-account-sync"
+import { plaidAccessTokenForApi } from "@/lib/plaid-access-token"
 import crypto from "crypto"
 import { activateReferral } from "@/lib/referral"
 import { requirePremiumOrTrialOrReferralBankLinkPending } from "@/lib/subscription"
@@ -73,7 +74,7 @@ export async function POST(req: NextRequest) {
 
       for (;;) {
         const syncResponse = await plaidClient.transactionsSync({
-          access_token: plaidItem.accessToken,
+          access_token: plaidAccessTokenForApi(plaidItem.accessToken),
           cursor: cursor ?? undefined,
         })
 

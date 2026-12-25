@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { plaidClient } from "@/lib/plaid"
+import { plaidAccessTokenForApi } from "@/lib/plaid-access-token"
 
 function plaidErrorCode(err: unknown): string | null {
   if (!err || typeof err !== "object" || !("response" in err)) return null
@@ -39,7 +40,9 @@ export async function DELETE(
   }
 
   try {
-    await plaidClient.itemRemove({ access_token: plaidItem.accessToken })
+    await plaidClient.itemRemove({
+      access_token: plaidAccessTokenForApi(plaidItem.accessToken),
+    })
   } catch (err) {
     if (plaidItemAlreadyRemoved(err)) {
       await prisma.plaidItem.delete({ where: { id: plaidItem.id } })

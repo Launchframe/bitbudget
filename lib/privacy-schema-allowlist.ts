@@ -30,6 +30,14 @@ export const CLIENT_ENCRYPTED_FIELDS = new Set<string>([
   "ShoppingRequest.encryptedPayload",
   "ShoppingReceipt.encryptedPayload",
   "ShoppingEvent.encryptedPayload",
+  "PlaidItem.institutionName",
+  "PlaidAccount.accountName",
+  "PlaidAccount.mask",
+])
+
+/** Server-side AEAD / app-secret ciphertext (not user public-key sealed). */
+export const SERVER_ENCRYPTED_FIELDS = new Set<string>([
+  "PlaidItem.accessToken",
 ])
 
 /** Plaintext sensitive columns intentionally disclosed in the privacy policy. */
@@ -55,16 +63,6 @@ export const PLAINTEXT_SENSITIVE_ALLOWLIST: ReadonlyArray<{
     policySnippet: "short snippets from a receipt",
   },
   {
-    model: "PlaidItem",
-    field: "institutionName",
-    policySnippet: "Plaid item and account metadata",
-  },
-  {
-    model: "PlaidAccount",
-    field: "accountName",
-    policySnippet: "Plaid item and account metadata",
-  },
-  {
     model: "PlaidAccount",
     field: "currentBalance",
     policySnippet: "Plaid item and account metadata",
@@ -83,11 +81,6 @@ export const PLAINTEXT_SENSITIVE_ALLOWLIST: ReadonlyArray<{
     model: "ConnectedEmailAccount",
     field: "refreshToken",
     policySnippet: "connected email",
-  },
-  {
-    model: "PlaidItem",
-    field: "accessToken",
-    policySnippet: "Plaid item and account metadata",
   },
   {
     model: "PendingSenderReview",
