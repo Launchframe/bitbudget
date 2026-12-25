@@ -5,6 +5,11 @@
 
 import { collapsePayeeSoftKey, normalizePayeeKey } from "@/lib/payee-canonical"
 import { expandMerchantAbbreviations, stripStatementNoise, stripStatementPrefixes } from "@/lib/payee-match-keys"
+import {
+  extractBestAmountMatch,
+  scrubAmountPhrasesFromText,
+  type AmountMatch,
+} from "@/lib/spoken-amount"
 
 export interface LocalParsedTransaction {
   payee: string
@@ -14,32 +19,12 @@ export interface LocalParsedTransaction {
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
 
-const AMOUNT_REGEXES: RegExp[] = [
-  /\$\s*([\d,]+(?:\.\d{1,2})?)/,
-  /(?:USD|US\$)\s*([\d,]+(?:\.\d{1,2})?)/i,
-  /\b([\d,]+\.\d{2})\s*(?:USD|dollars?)\b/i,
-  /\b(?:for|of|charged|spent|purchase(?:d)?|debit(?:ed)?|payment|paid)\s+(?:\$)?\s*([\d,]+(?:\.\d{1,2})?)\b/i,
-  /\b(?:amount|amt)\s*:?\s*\$?\s*([\d,]+(?:\.\d{1,2})?)\b/i,
-]
-
-function parseAmountNumber(raw: string): number | null {
-  const cleaned = raw.replace(/,/g, "").trim()
-  if (!cleaned) return null
-  const n = Number(cleaned)
-  if (!Number.isFinite(n) || n <= 0) return null
-  return Math.round(n * 100) / 100
+export function extractAmountFromText(text: string): number | null {
+  return extractBestAmountMatch(text)?.amount ?? null
 }
 
-export function extractAmountFromText(text: string): number | null {
-  const normalized = text.replace(/\u00a0/g, " ")
-  for (const re of AMOUNT_REGEXES) {
-    const m = normalized.match(re)
-    if (m?.[1]) {
-      const n = parseAmountNumber(m[1])
-      if (n != null) return n
-    }
-  }
-  return null
+export function extractAmountMatchFromText(text: string): AmountMatch | null {
+  return extractBestAmountMatch(text)
 }
 
 function pad2(n: number): string {
@@ -96,41 +81,76 @@ export function extractDateFromText(text: string, fallbackIso: string): string {
 }
 
 const PAYEE_TAIL_STOP =
-  /\b(?:on|for|date|ending|card|account|avail|available|balance|ref|auth|pending)\b/i
+  /\b(?:on|for|date|ending|card|account|avail|available|balance|ref|auth|pending|posted|authorized)\b/i
+
+const INSTITUTION_PREFIX =
+  /^(?:chase|wells\s+fargo|bank\s+of\s+america|bofa|capital\s+one|citi|citibank|us\s+bank|pnc|amex|american\s+express)\b/i
+
+function stripPayeeDates(raw: string): string {
+  return raw
+    .replace(/\b\d{1,2}\/\d{1,2}\/(?:20)?\d{2}\b/g, " ")
+    .replace(/\b20\d{2}-\d{2}-\d{2}\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+}
 
 function cleanPayeeCandidate(raw: string): string {
   let s = raw.trim()
+  s = s.replace(/^\s*(?:at|by)\s+/i, "")
   s = s.replace(/\s+/g, " ")
   s = s.replace(/[|•·]+/g, " ")
+  s = stripPayeeDates(s)
   const stop = s.search(PAYEE_TAIL_STOP)
   if (stop > 0) s = s.slice(0, stop).trim()
+  s = s.replace(/\b(?:posted|pending|authorized)\s*$/i, "").trim()
+  s = s.replace(/\b(?:today|yesterday|tomorrow)\b/gi, " ").trim()
   s = stripStatementNoise(stripStatementPrefixes(s))
   s = expandMerchantAbbreviations(s)
+  s = s.replace(INSTITUTION_PREFIX, "").trim()
+  s = s.replace(/\bcard\s+\d{4}\b/gi, " ").trim()
+  s = s.replace(/\b\d{4}\b(?=\s+purchase\b)/gi, " ").trim()
   return s.trim()
 }
 
+const PAYEE_TAIL =
+  /(?:\s+on\s+\d{1,2}\/|\s+for\s+\$|\s+posted\b|\s+pending\b|\s+authorized\b|\s*$)/i
+
 const PAYEE_PATTERNS: RegExp[] = [
-  /\bat\s+(.+?)(?:\s+on\s+\d|\s+for\s+\$|\s*$|\.)/i,
-  /\bfrom\s+(.+?)(?:\s+for\s+|\s+on\s+|\s*$|\.)/i,
-  /\bpurchase\s+at\s+(.+?)(?:\s+on\s+|\s*$|\.)/i,
-  /\bspent\s+at\s+(.+?)(?:\s+on\s+|\s*$|\.)/i,
-  /\bmerchant\s*:?\s*(.+?)(?:\s+amount|\s*$|\.)/i,
-  /\bto\s+(.+?)(?:\s+for\s+|\s+on\s+|\s*$|\.)/i,
+  /\bcredited\s+.*?\s+by\s+(.+)/i,
+  /\bpurchase\s+\$[\d,.]+\s+(.+)/i,
+  /\$\s*[\d,.]+\s+(.+)/i,
+  /\bat\s+(.+)/i,
+  /\bfrom\s+(?!tst\*|your\b)(.+)/i,
+  /\bpurchase\s+at\s+(.+)/i,
+  /\bspent\s+(?:\$?[\d,.]+\s+)?at\s+(.+)/i,
+  /\bmerchant\s*:?\s*(.+)/i,
+  /\bto\s+(.+)/i,
 ]
 
-export function extractPayeeFromText(text: string, amount: number | null): string | null {
+function trimPayeeCapture(raw: string): string {
+  const stop = raw.search(PAYEE_TAIL)
+  return (stop > 0 ? raw.slice(0, stop) : raw).trim()
+}
+
+export function extractPayeeFromText(
+  text: string,
+  amount: number | null,
+  amountMatch?: AmountMatch | null,
+): string | null {
   const normalized = text.replace(/\u00a0/g, " ").trim()
   if (!normalized) return null
 
+  const amountScrubbed = scrubAmountPhrasesFromText(normalized, amountMatch ?? null)
+
   for (const re of PAYEE_PATTERNS) {
-    const m = normalized.match(re)
+    const m = amountScrubbed.match(re)
     if (m?.[1]) {
-      const candidate = cleanPayeeCandidate(m[1])
+      const candidate = cleanPayeeCandidate(trimPayeeCapture(m[1]))
       if (candidate.length >= 2) return candidate
     }
   }
 
-  let scrubbed = normalized
+  let scrubbed = amountScrubbed
   if (amount != null) {
     const amtStr = String(amount)
     scrubbed = scrubbed.replace(new RegExp(`\\$?\\s*${amtStr.replace(".", "\\.")}`, "g"), " ")
@@ -138,18 +158,20 @@ export function extractPayeeFromText(text: string, amount: number | null): strin
   }
   scrubbed = scrubbed
     .replace(
-      /\b(?:debit|credit|purchase|transaction|alert|notification|card|account|payment|charged|spent|withdrawal|deposit)\b/gi,
+      /\b(?:debit|credit|purchase|transaction|alert|notification|payment|charged|spent|withdrawal|deposit|your|was|credited)\b/gi,
       " ",
     )
     .replace(/\b(?:today|yesterday|tomorrow|\d+\s+days?\s+ago)\b/gi, " ")
     .replace(/\b20\d{2}-\d{2}-\d{2}\b/g, " ")
     .replace(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g, " ")
+    .replace(/\bcard\b/gi, " ")
+    .replace(/\b\d{4}\b/g, " ")
     .replace(/\s+/g, " ")
     .trim()
 
   const words = scrubbed.split(" ").filter((w) => w.length >= 2)
   if (words.length === 0) return null
-  const candidate = cleanPayeeCandidate(words.slice(0, 6).join(" "))
+  const candidate = cleanPayeeCandidate(words.slice(0, 8).join(" "))
   return candidate.length >= 2 ? candidate : null
 }
 
@@ -160,10 +182,10 @@ export function parseLocalTransactionText(
   const trimmed = text.trim().slice(0, 4000)
   if (!trimmed) return null
 
-  const amount = extractAmountFromText(trimmed)
-  if (amount == null) return null
+  const amountMatch = extractBestAmountMatch(trimmed)
+  if (!amountMatch) return null
 
-  const payee = extractPayeeFromText(trimmed, amount)
+  const payee = extractPayeeFromText(trimmed, amountMatch.amount, amountMatch)
   if (!payee) return null
 
   const fallback =
@@ -172,25 +194,37 @@ export function parseLocalTransactionText(
       : new Date().toISOString().slice(0, 10)
   const date = extractDateFromText(trimmed, fallback)
 
-  return { payee, amount, date }
+  return { payee, amount: amountMatch.amount, date }
 }
 
-/** Match envelope name mentions inside free-form text (local fuzzy). */
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+/** Whole-word / phrase boundary match for envelope names (no substring false positives). */
+export function envelopeNameWordBoundaryRegex(name: string): RegExp {
+  const parts = name.trim().split(/\s+/).filter(Boolean).map(escapeRegExp)
+  if (parts.length === 0) return /$^/
+  return new RegExp(`\\b${parts.join("\\s+")}\\b`, "i")
+}
+
+/** Match envelope name mentions inside free-form text (token/word boundaries). */
 export function matchEnvelopeNameInText(
   text: string,
   envelopes: Array<{ id: string; name: string }>,
 ): { id: string; name: string } | null {
-  const hay = collapsePayeeSoftKey(text)
-  if (hay.length < 2) return null
-
   const sorted = [...envelopes].sort((a, b) => b.name.length - a.name.length)
   for (const env of sorted) {
-    const needle = collapsePayeeSoftKey(env.name)
-    if (needle.length < 2) continue
-    if (hay.includes(needle)) return env
-    const normalizedHay = normalizePayeeKey(text)
-    const normalizedName = normalizePayeeKey(env.name)
-    if (normalizedHay.includes(normalizedName)) return env
+  const trimmedName = env.name.trim()
+  if (trimmedName.length < 2) continue
+  if (envelopeNameWordBoundaryRegex(trimmedName).test(text)) return env
+  const withEnvelopeSuffix = new RegExp(
+    `\\b${escapeRegExp(trimmedName)}\\s+envelope\\b`,
+    "i",
+  )
+  if (withEnvelopeSuffix.test(text)) return env
   }
   return null
 }
+
+export { collapsePayeeSoftKey, normalizePayeeKey }

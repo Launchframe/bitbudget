@@ -1,5 +1,5 @@
 import {
-  extractAmountFromText,
+  extractAmountMatchFromText,
   extractPayeeFromText,
   matchEnvelopeNameInText,
 } from "@/lib/local-transaction-text-parser"
@@ -21,8 +21,10 @@ export function parseVoiceTranscriptLocal(
   },
 ): ParsedVoiceTranscript {
   const trimmed = transcript.trim()
-  const amount = extractAmountFromText(trimmed) ?? 0
-  const payee = extractPayeeFromText(trimmed, amount > 0 ? amount : null) ?? ""
+  const amountMatch = extractAmountMatchFromText(trimmed)
+  const amount = amountMatch?.amount ?? 0
+  const payee =
+    extractPayeeFromText(trimmed, amount > 0 ? amount : null, amountMatch) ?? ""
 
   const envelopeHit = opts.envelopes?.length
     ? matchEnvelopeNameInText(trimmed, opts.envelopes)

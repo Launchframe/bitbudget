@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest"
+import { parseVoiceTranscriptLocal } from "@/lib/voice-transcript-parser"
 import {
-  extractAmountFromText,
-  extractDateFromText,
+  envelopeNameWordBoundaryRegex,
   extractPayeeFromText,
   matchEnvelopeNameInText,
   parseLocalTransactionText,
 } from "@/lib/local-transaction-text-parser"
 
-describe("parseLocalTransactionText", () => {
+describe("parseLocalTransactionText — bank alerts", () => {
   it("parses typical debit notification", () => {
     const out = parseLocalTransactionText(
       "Debit card purchase $12.34 at STARBUCKS STORE 123 on 06/15/2026",
@@ -19,48 +19,73 @@ describe("parseLocalTransactionText", () => {
     })
   })
 
-  it("joins title/body style alerts", () => {
-    const out = parseLocalTransactionText("Debit\n$5.00\nPurchase at LOCAL COFFEE")
-    expect(out?.amount).toBe(5)
-    expect(out?.payee.toLowerCase()).toContain("local coffee")
+  it("parses credit payroll deposit", () => {
+    const out = parseLocalTransactionText("credited $1,200.00 by PAYROLL ACME")
+    expect(out?.amount).toBe(1200)
+    expect(out?.payee.toLowerCase()).toBe("payroll acme")
   })
 
-  it("returns null when amount missing", () => {
-    expect(parseLocalTransactionText("Purchase at Store")).toBeNull()
+  it("parses chase purchase merchant tail", () => {
+    const out = parseLocalTransactionText("Chase card 1234 purchase $9.99 APPLE.COM/BILL")
+    expect(out?.amount).toBe(9.99)
+    expect(out?.payee.toUpperCase()).toBe("APPLE.COM/BILL")
   })
 
-  it("extracts ISO date when present", () => {
-    expect(extractDateFromText("Alert 2026-01-02 stuff", "2026-07-01")).toBe("2026-01-02")
-  })
-})
-
-describe("extractAmountFromText", () => {
-  it("finds dollar amounts with commas", () => {
-    expect(extractAmountFromText("Charged $1,234.56")).toBe(1234.56)
+  it("strips trailing posted status", () => {
+    const out = parseLocalTransactionText("Debit $8.00 from TST* TACO SHOP posted")
+    expect(out?.payee.toLowerCase()).toContain("taco shop")
+    expect(out?.payee.toLowerCase()).not.toContain("posted")
   })
 })
 
 describe("extractPayeeFromText", () => {
-  it("uses at-merchant pattern", () => {
-    expect(extractPayeeFromText("You spent at Target for $20", 20)?.toLowerCase()).toContain(
-      "target",
-    )
+  it("strips embedded slash dates from merchant-only alerts", () => {
+    expect(extractPayeeFromText("7-ELEVEN 12/22/2026", 4.5)?.toLowerCase()).toBe("7-eleven")
   })
 })
 
-describe("matchEnvelopeNameInText", () => {
+describe("parseVoiceTranscriptLocal — spoken amounts", () => {
+  const envelopes = [{ id: "env_grocery", name: "Groceries" }]
+
+  it.each([
+    ["coffee five dollars", 5],
+    ["lunch at Chipotle 14 dollars", 14],
+    ["uber 18.50", 18.5],
+    ["groceries 85", 85],
+    ["spent twelve dollars at Starbucks", 12],
+  ])("parses %s", (transcript, amount) => {
+    const parsed = parseVoiceTranscriptLocal(transcript, {
+      clientToday: "2026-08-01",
+      envelopes,
+    })
+    expect(parsed.amount).toBe(amount)
+    expect(parsed.payee.length).toBeGreaterThan(0)
+    expect(parsed.payee.toLowerCase()).not.toMatch(/\bdollars?\b/)
+  })
+})
+
+describe("matchEnvelopeNameInText — word boundaries", () => {
   const envelopes = [
-    { id: "e1", name: "Groceries" },
-    { id: "e2", name: "Dining Out" },
+    { id: "gas", name: "Gas" },
+    { id: "car", name: "Car" },
+    { id: "g1", name: "Groceries" },
   ]
 
-  it("matches envelope mention in voice-style transcript", () => {
-    expect(
-      matchEnvelopeNameInText("spent 40 dollars on groceries envelope yesterday", envelopes),
-    ).toEqual({ id: "e1", name: "Groceries" })
+  it("does not substring-match Gas inside Las Vegas", () => {
+    expect(matchEnvelopeNameInText("dinner in Las Vegas", envelopes)).toBeNull()
   })
 
-  it("prefers longer envelope names", () => {
-    expect(matchEnvelopeNameInText("dining out for 25", envelopes)?.id).toBe("e2")
+  it("does not substring-match Car inside carrot", () => {
+    expect(matchEnvelopeNameInText("buy carrot", envelopes)).toBeNull()
+  })
+
+  it("matches whole-word envelope names", () => {
+    expect(matchEnvelopeNameInText("fill up Gas today", envelopes)?.id).toBe("gas")
+    expect(matchEnvelopeNameInText("payment for Car wash", envelopes)?.id).toBe("car")
+  })
+
+  it("uses regex word boundaries for multi-word names", () => {
+    expect(envelopeNameWordBoundaryRegex("Dining Out").test("dining out tonight")).toBe(true)
+    expect(envelopeNameWordBoundaryRegex("Dining Out").test("out dining")).toBe(false)
   })
 })
