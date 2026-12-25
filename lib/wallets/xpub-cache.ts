@@ -55,6 +55,11 @@ export interface CachedTxId {
   /** Confirmation block height at import time, or null if mempool. */
   blockHeight: number | null
   importedAt: string
+  /**
+   * Set on atomic ledger-import claims so a failed POST can release the row
+   * without touching self-transfer skips (also `bitbudgetTxnId: null`).
+   */
+  pendingLedgerImport?: boolean
 }
 
 export interface WalletSyncMeta {
@@ -231,6 +236,63 @@ export async function recordImportedTxid(
   if (!db) return
   try {
     await db.put("txids", { ...entry, key: txidKey(entry.walletId, entry.txid) })
+  } finally {
+    db.close()
+  }
+}
+
+/**
+ * Atomically reserve the right to create a ledger row for `txid`. Only one
+ * wallet / sync pass may hold the global claim at a time; concurrent tabs that
+ * lose the race see `"already"` and skip the POST.
+ */
+export async function claimLedgerImportTxid(
+  userId: string,
+  walletId: string,
+  txid: string,
+  blockHeight: number | null,
+): Promise<"claimed" | "already"> {
+  const db = await openWalletDb(userId)
+  if (!db) return "already"
+  try {
+    const tx = db.transaction("txids", "readwrite")
+    const store = tx.objectStore("txids")
+    const existingGlobal = await store.index("txid").getKey(txid)
+    if (existingGlobal !== undefined) {
+      await tx.done
+      return "already"
+    }
+    const importedAt = new Date().toISOString()
+    await store.put({
+      key: txidKey(walletId, txid),
+      walletId,
+      txid,
+      bitbudgetTxnId: null,
+      blockHeight,
+      importedAt,
+      pendingLedgerImport: true,
+    } satisfies CachedTxId)
+    await tx.done
+    return "claimed"
+  } finally {
+    db.close()
+  }
+}
+
+/** Drop an in-flight ledger claim after a failed POST; leaves finalized rows alone. */
+export async function releaseLedgerImportClaim(
+  userId: string,
+  walletId: string,
+  txid: string,
+): Promise<void> {
+  const db = await openWalletDb(userId)
+  if (!db) return
+  try {
+    const key = txidKey(walletId, txid)
+    const row = await db.get("txids", key)
+    if (row?.pendingLedgerImport && row.bitbudgetTxnId === null) {
+      await db.delete("txids", key)
+    }
   } finally {
     db.close()
   }

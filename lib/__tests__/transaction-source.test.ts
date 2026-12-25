@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest"
 import { TRANSACTION_SOURCES, isTransactionSource } from "@/lib/data"
 
 describe("TRANSACTION_SOURCES", () => {
-  it("includes the new onchain_xpub source", () => {
+  it("includes on-chain wallet ledger sources", () => {
     expect(TRANSACTION_SOURCES).toContain("onchain_xpub")
+    expect(TRANSACTION_SOURCES).toContain("onchain_wallet")
   })
 
   it("includes all known historical sources", () => {
