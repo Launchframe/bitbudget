@@ -31,9 +31,13 @@ export const CLIENT_ENCRYPTED_FIELDS = new Set<string>([
   "ShoppingReceipt.encryptedPayload",
   "ShoppingEvent.encryptedPayload",
   "PlaidItem.institutionName",
-  "PlaidItem.accessToken",
   "PlaidAccount.accountName",
   "PlaidAccount.mask",
+])
+
+/** Server-side AEAD / app-secret ciphertext (not user public-key sealed). */
+export const SERVER_ENCRYPTED_FIELDS = new Set<string>([
+  "PlaidItem.accessToken",
 ])
 
 /** Plaintext sensitive columns intentionally disclosed in the privacy policy. */

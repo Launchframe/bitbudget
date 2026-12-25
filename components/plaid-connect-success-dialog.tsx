@@ -10,12 +10,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
-import { formatPlaidAccountLabel, plaidConnectSuccessMessage } from "@/lib/plaid-connection-labels"
+import {
+  plaidConnectSuccessAccountLines,
+  plaidConnectSuccessHeadline,
+  type PlaidConnectSuccessPayload,
+} from "@/lib/plaid-connect-success-payload"
 
-export interface PlaidConnectSuccessPayload {
-  institutionName: string
-  accounts: { accountName: string; mask: string | null; type: string }[]
-}
+export type { PlaidConnectSuccessPayload } from "@/lib/plaid-connect-success-payload"
 
 interface PlaidConnectSuccessDialogProps {
   open: boolean
@@ -30,10 +31,8 @@ export function PlaidConnectSuccessDialog({
 }: PlaidConnectSuccessDialogProps) {
   if (!payload) return null
 
-  const message = plaidConnectSuccessMessage(
-    payload.institutionName,
-    payload.accounts.length,
-  )
+  const message = plaidConnectSuccessHeadline(payload)
+  const accountLines = plaidConnectSuccessAccountLines(payload)
 
   return (
     <>
@@ -49,12 +48,10 @@ export function PlaidConnectSuccessDialog({
             <DialogTitle className="text-lg font-semibold leading-snug">{message}</DialogTitle>
             <DialogDescription asChild>
               <div className="space-y-2 text-sm text-muted-foreground">
-                {payload.accounts.length > 0 ? (
+                {accountLines.length > 0 ? (
                   <ul className="space-y-1 text-left">
-                    {payload.accounts.map((account, index) => (
-                      <li key={`${account.accountName}-${account.mask ?? index}`}>
-                        {formatPlaidAccountLabel(account)}
-                      </li>
+                    {accountLines.map((line, index) => (
+                      <li key={`${line}-${index}`}>{line}</li>
                     ))}
                   </ul>
                 ) : null}

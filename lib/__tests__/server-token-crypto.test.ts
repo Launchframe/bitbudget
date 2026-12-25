@@ -7,8 +7,8 @@ describe("server-token-crypto", () => {
   beforeEach(() => {
     vi.resetModules()
     vi.unstubAllEnvs()
-    process.env.PLAID_TOKEN_ENCRYPTION_KEY = TEST_KEY_B64
-    process.env.NODE_ENV = "test"
+    vi.stubEnv("PLAID_TOKEN_ENCRYPTION_KEY", TEST_KEY_B64)
+    vi.stubEnv("NODE_ENV", "test")
   })
 
   it("round-trips AEAD encrypt/decrypt", async () => {
@@ -32,7 +32,7 @@ describe("server-token-crypto", () => {
   })
 
   it("fail-closed in production when encryption key is missing", async () => {
-    delete process.env.PLAID_TOKEN_ENCRYPTION_KEY
+    vi.unstubAllEnvs()
     vi.stubEnv("NODE_ENV", "production")
     const { encryptServerSecret } = await import("@/lib/server-token-crypto")
     expect(() => encryptServerSecret("token")).toThrow(/PLAID_TOKEN_ENCRYPTION_KEY/i)

@@ -58,9 +58,9 @@ describe("Plaid webhook full_e2ee zero-cleartext", () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    process.env.PLAID_WEBHOOK_SECRET = "test-secret"
-    process.env.PLAID_TOKEN_ENCRYPTION_KEY = TEST_KEY_B64
-    process.env.NODE_ENV = "test"
+    vi.stubEnv("PLAID_WEBHOOK_SECRET", "test-secret")
+    vi.stubEnv("PLAID_TOKEN_ENCRYPTION_KEY", TEST_KEY_B64)
+    vi.stubEnv("NODE_ENV", "test")
 
     return deriveAsymmetricSeed("plaid-webhook-e2ee", "salt").then((seed) => {
       publicKeyHex = publicKeyToHex(generateKeyPairFromSeed(seed).publicKey)
@@ -68,7 +68,7 @@ describe("Plaid webhook full_e2ee zero-cleartext", () => {
   })
 
   afterEach(() => {
-    delete process.env.PLAID_WEBHOOK_SECRET
+    vi.unstubAllEnvs()
     vi.useRealTimers()
   })
 
