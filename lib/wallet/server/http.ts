@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { z } from "zod"
 import { auth } from "@/lib/auth"
-import { walletConfig, WalletError } from "@/lib/wallet/server/config"
+import { walletConfig, WalletError, walletErrorPayload } from "@/lib/wallet/server/config"
 
 export async function walletUser(): Promise<string> {
   const session = await auth()
@@ -61,7 +61,7 @@ export async function walletRoute(action: () => Promise<unknown>) {
   try {
     return walletJson(await action())
   } catch (error) {
-    if (error instanceof WalletError) return walletJson({ error: { code: error.code } }, error.status)
+    if (error instanceof WalletError) return walletJson(walletErrorPayload(error), error.status)
     return walletJson({ error: { code: "wallet-service-unavailable" } }, 503)
   }
 }

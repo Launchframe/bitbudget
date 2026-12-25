@@ -1,9 +1,18 @@
 import { z } from "zod"
 
+export type WalletErrorDetails = {
+  retryAfterSeconds?: number
+  lockedUntil?: string
+}
+
 export class WalletError extends Error {
-  constructor(readonly status: number, readonly code: string) {
+  constructor(readonly status: number, readonly code: string, readonly details?: WalletErrorDetails) {
     super(code)
   }
+}
+
+export function walletErrorPayload(error: WalletError) {
+  return { error: { code: error.code, ...error.details } }
 }
 
 export const testNetworkSchema = z.enum(["signet", "testnet4", "regtest"])

@@ -3,7 +3,7 @@ import base from "../vitest.config.mts"
 
 export default mergeConfig(base, defineConfig({
   test: {
-    include: ["scripts/wallet-database.integration.ts"],
+    include: ["scripts/wallet-database.integration.ts", "scripts/wallet-passphrase-lock.integration.ts"],
     exclude: [],
     passWithNoTests: false,
     fileParallelism: false,

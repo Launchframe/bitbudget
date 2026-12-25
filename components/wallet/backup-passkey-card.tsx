@@ -5,6 +5,7 @@ import { KeyRound } from "lucide-react"
 import { openWrappedShare, resealDeviceShares } from "@/lib/wallet/backup-passkey"
 import { walletPasskey } from "@/lib/wallet/browser-passkey"
 import { unwrapDeviceShare, wrapDeviceShare } from "@/lib/wallet/client-custody"
+import { walletClientErrorMessage } from "@/lib/wallet/client-error-message"
 import { WalletClientError, walletRequest } from "@/lib/wallet/client-http"
 import { openWalletCustodyStore, type StoredWalletCustody } from "@/lib/wallet/wallet-idb"
 import type { WorkspaceWallet } from "@/components/wallet/wallet-workspace"
@@ -20,6 +21,9 @@ const copy: Record<string, string> = {
   "registration-required": "Create the wallet passkey before adding a backup.",
   "Verified wallet must not retain a recovery share": "Finish saving the recovery file before changing passkeys.",
   "Wallet revision conflict": "This wallet changed while that was saving. Try again.",
+  "passphrase-locked": "Too many wrong spending passphrase attempts.",
+  "challenge-rejected": "That approval expired or was already used. Try again.",
+  "share-c-rejected": "The co-signer could not verify the wallet share. Try again.",
 }
 
 function isTestNetwork(network: WorkspaceWallet["network"]): network is "signet" | "testnet4" | "regtest" {
@@ -62,8 +66,7 @@ export function BackupPasskeyCard({
   }, [testNetwork, wallet.id])
 
   const fail = (error: unknown) => {
-    const code = error instanceof WalletClientError ? error.code : error instanceof Error ? error.message : ""
-    setMessage({ kind: "error", text: copy[code] ?? "Could not update the passkey for this wallet." })
+    setMessage({ kind: "error", text: walletClientErrorMessage(error, copy, "Could not update the passkey for this wallet.") })
   }
 
   const addBackup = async () => {

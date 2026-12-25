@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react"
 import { KeyRound } from "lucide-react"
 import { enrollRecoveredDevice, type DeviceRecoveryCore } from "@/lib/wallet/device-recovery"
-import { WalletClientError, walletRequest } from "@/lib/wallet/client-http"
+import { walletClientErrorMessage } from "@/lib/wallet/client-error-message"
+import { walletRequest } from "@/lib/wallet/client-http"
 import { openWalletCustodyStore, type StoredWalletCustody } from "@/lib/wallet/wallet-idb"
 import type { WorkspaceWallet } from "@/components/wallet/wallet-workspace"
 
@@ -18,6 +19,9 @@ const copy: Record<string, string> = {
   "group-key-changed": "Recovery stopped because the wallet address would have changed.",
   "wallet-not-found": "That recovery file is for a different wallet.",
   "Unable to decrypt recovery share": "That recovery password did not open the file.",
+  "passphrase-locked": "Too many wrong spending passphrase attempts.",
+  "challenge-rejected": "That recovery approval expired or was already used. Start again from the beginning.",
+  "share-c-rejected": "The co-signer could not verify your recovery file. Re-run the share challenge and try again.",
 }
 
 function isTestNetwork(network: WorkspaceWallet["network"]): network is "signet" | "testnet4" | "regtest" {
@@ -85,8 +89,7 @@ export function DeviceRecoveryCard({
       setFileText("")
       setMessage({ kind: "ok", text: "This device can now approve sends. Save the new recovery file. The previous file no longer works." })
     } catch (error) {
-      const code = error instanceof WalletClientError ? error.code : error instanceof Error ? error.message : ""
-      setMessage({ kind: "error", text: copy[code] ?? "Recovery could not finish. Your previous recovery file is unchanged." })
+      setMessage({ kind: "error", text: walletClientErrorMessage(error, copy, "Recovery could not finish. Your previous recovery file is unchanged.") })
     } finally {
       setBusy(false)
     }
