@@ -7,7 +7,7 @@ import {
 } from "@/lib/client-encrypted-payload"
 import type { Transaction } from "@/lib/data"
 import {
-  isFullE2eeTransactionRow,
+  isEncryptedSplitRow,
   type TransactionSecretPayload,
 } from "@/lib/transaction-record-crypto"
 
@@ -20,10 +20,7 @@ export function hydrateTransactionFromApi(
   row: ApiTransactionRow,
   secretKey: Uint8Array | null,
 ): Transaction {
-  if (
-    isFullE2eeTransactionRow(row) &&
-    secretKey
-  ) {
+  if (isEncryptedSplitRow(row) && secretKey) {
     const secrets = decryptClientPayload<TransactionSecretPayload>(
       row.encryptedPayload!,
       secretKey,
@@ -33,17 +30,17 @@ export function hydrateTransactionFromApi(
       date: secrets.date.length > 10 ? secrets.date.slice(0, 10) : secrets.date,
       payee: secrets.payee,
       amount: secrets.amount,
-      type: row.type,
-      envelopeId: row.envelopeId,
-      tags: row.tags,
+      type: secrets.type as Transaction["type"],
+      envelopeId: secrets.envelopeId,
+      tags: secrets.tags,
       notes: secrets.notes,
-      satsAmount: secrets.satsAmount ?? row.satsAmount ?? null,
-      recurringId: row.recurringId ?? null,
-      source: row.source,
-      excludeFromMainHistory: row.excludeFromMainHistory,
-      fundingBatchId: row.fundingBatchId,
-      fundingBatchPeriodKey: row.fundingBatchPeriodKey,
-      fundingBatchKind: row.fundingBatchKind,
+      satsAmount: secrets.satsAmount ?? null,
+      recurringId: secrets.recurringId ?? null,
+      source: secrets.source as Transaction["source"],
+      excludeFromMainHistory: secrets.excludeFromMainHistory ?? false,
+      fundingBatchId: secrets.fundingBatchId ?? null,
+      fundingBatchPeriodKey: row.fundingBatchPeriodKey ?? null,
+      fundingBatchKind: row.fundingBatchKind ?? null,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     }
@@ -62,6 +59,10 @@ export function buildEncryptedTransactionPostBody(
   publicKey: Uint8Array,
 ): Record<string, unknown> {
   const secrets: TransactionSecretPayload = {
+    envelopeId: txn.envelopeId,
+    type: txn.type,
+    tags: txn.tags,
+    source: txn.source ?? "manual",
     payee: txn.payee,
     notes: txn.notes ?? null,
     amount: txn.amount,
@@ -70,10 +71,6 @@ export function buildEncryptedTransactionPostBody(
   }
   return {
     ...(txn.id ? { id: txn.id } : {}),
-    envelopeId: txn.envelopeId,
-    type: txn.type,
-    tags: txn.tags,
-    source: txn.source,
     encryptedPayload: encryptClientPayload(secrets, publicKey),
     encryptionVersion: CLIENT_PAYLOAD_ENCRYPTION_VERSION,
   }

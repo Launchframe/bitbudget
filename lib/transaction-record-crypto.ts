@@ -7,23 +7,36 @@ import {
   validateClientEncryptedPayload,
 } from "@/lib/client-encrypted-payload"
 
-/** Cleartext fields sealed inside `encryptedPayload` for full_e2ee users. */
+/** Cleartext fields sealed inside EncryptedTransaction.encryptedPayload. */
 export type TransactionSecretPayload = {
+  envelopeId: string
+  type: string
+  tags: string[]
+  source: string
   payee: string
   notes: string | null
   amount: number
-  /** ISO calendar date YYYY-MM-DD (or full ISO instant string). */
   date: string
   satsAmount?: number | null
-  /** Plaid category / merchant metadata — never stored plaintext on disk for full_e2ee. */
-  rawInput?: string | null
+  recurringId?: string | null
+  excludeFromMainHistory?: boolean
+  fundingBatchId?: string | null
 }
 
-export const TRANSACTION_E2EE_SERVER_DATE_SENTINEL = new Date("1970-01-01T00:00:00.000Z")
+export type EncryptedPendingSecretPayload = {
+  source: string
+  payee: string
+  amount: number
+  date: string
+  notes?: string | null
+  suggestedEnvelopeId?: string | null
+  confidence: number
+  category?: string | null
+  plaidTransactionId?: string | null
+  tags?: string
+}
 
-export const TRANSACTION_E2EE_PLACEHOLDER_PAYEE = ""
-
-export function isFullE2eeTransactionRow(row: {
+export function isEncryptedSplitRow(row: {
   encryptionVersion?: number | null
   encryptedPayload?: string | null
 }): boolean {
@@ -33,6 +46,9 @@ export function isFullE2eeTransactionRow(row: {
     row.encryptedPayload.trim() !== ""
   )
 }
+
+/** @deprecated use isEncryptedSplitRow */
+export const isFullE2eeTransactionRow = isEncryptedSplitRow
 
 export function validateTransactionEncryptedPayload(value: unknown): boolean {
   return validateClientEncryptedPayload(value)

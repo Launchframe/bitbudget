@@ -2,7 +2,8 @@ import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { userUsesFullE2eeTransactions } from "@/lib/privacy-tier"
-import { jsonTxnRow } from "@/lib/transaction-json"
+import { jsonEncryptedTxnRow, jsonTxnRow } from "@/lib/transaction-json"
+import { listEncryptedTransactionsForUser } from "@/lib/transaction-tier-router"
 
 export async function GET() {
   const session = await auth()
@@ -20,15 +21,21 @@ export async function GET() {
   }
 
   const fullE2ee = userUsesFullE2eeTransactions(user.privacyTier)
-  const sinceField = fullE2ee ? "updatedAt" : "createdAt"
+
+  if (fullE2ee) {
+    const encrypted = await listEncryptedTransactionsForUser(session.user.id, {
+      updatedSince: user.lastVisitedAt,
+    })
+    return NextResponse.json(encrypted.map(jsonEncryptedTxnRow))
+  }
 
   const transactions = await prisma.transaction.findMany({
     where: {
       userId: session.user.id,
-      [sinceField]: { gt: user.lastVisitedAt },
+      createdAt: { gt: user.lastVisitedAt },
       source: { not: "manual" },
     },
-    orderBy: { [sinceField]: "desc" },
+    orderBy: { createdAt: "desc" },
     include: { fundingBatch: { select: { periodKey: true, kind: true } } },
   })
 

@@ -15,16 +15,17 @@ import {
 import { deleteTransactionForUser } from "@/lib/transaction-batch-delete-server"
 import { CLIENT_PAYLOAD_ENCRYPTION_VERSION } from "@/lib/client-encrypted-payload"
 import { userUsesFullE2eeTransactions } from "@/lib/privacy-tier"
+import { resolveSyntheticCreatedAt } from "@/lib/synthetic-created-at"
 import {
-  buildFullE2eeTransactionCreateData,
-  shouldUseFullE2eeTransactionWrite,
-} from "@/lib/transaction-e2ee-server"
+  assertPlaintextTransactionWriteAllowed,
+  createEncryptedTransactionForUser,
+  listEncryptedTransactionsForUser,
+} from "@/lib/transaction-tier-router"
 import {
-  generateRandomTransactionId,
   isRandomTransactionId,
   validateTransactionEncryptedPayload,
 } from "@/lib/transaction-record-crypto"
-import { jsonTxnRow } from "@/lib/transaction-json"
+import { jsonEncryptedTxnRow, jsonTxnRow } from "@/lib/transaction-json"
 
 const TXN_TYPES = new Set(["expense", "credit"])
 
@@ -69,26 +70,31 @@ export async function GET(req: NextRequest) {
   }
 
   const sinceParam = searchParams.get("since")
+  let sinceDate: Date | undefined
   if (sinceParam) {
-    const sinceDate = new Date(sinceParam)
+    sinceDate = new Date(sinceParam)
     if (Number.isNaN(sinceDate.getTime())) {
       return NextResponse.json({ error: "Invalid since parameter" }, { status: 400 })
     }
-    // gte: include rows at the same ms as lastSync so we never miss concurrent updates; client upserts by id.
-    where.updatedAt = { gte: sinceDate }
+    if (!fullE2eeList) {
+      where.updatedAt = { gte: sinceDate }
+    }
+  }
+
+  if (fullE2eeList) {
+    const encrypted = await listEncryptedTransactionsForUser(session.user.id, {
+      updatedSince: sinceDate,
+    })
+    return NextResponse.json(encrypted.map(jsonEncryptedTxnRow))
   }
 
   const transactions = await prisma.transaction.findMany({
     where,
-    orderBy: fullE2eeList
-      ? [{ updatedAt: "desc" }, { id: "desc" }]
-      : [{ date: "desc" }, { createdAt: "desc" }],
+    orderBy: [{ date: "desc" }, { createdAt: "desc" }],
     include: { fundingBatch: { select: { periodKey: true, kind: true } } },
   })
 
-  const formatted = transactions.map(jsonTxnRow)
-
-  return NextResponse.json(formatted)
+  return NextResponse.json(transactions.map(jsonTxnRow))
 }
 
 export async function POST(req: NextRequest) {
@@ -99,11 +105,9 @@ export async function POST(req: NextRequest) {
 
   const privacyUser = await prisma.user.findUnique({
     where: { id: session.user.id },
-    select: { privacyTier: true },
+    select: { privacyTier: true, publicKey: true },
   })
-  const fullE2eeWrite = shouldUseFullE2eeTransactionWrite({
-    privacyTier: privacyUser?.privacyTier,
-  })
+  const fullE2eeWrite = userUsesFullE2eeTransactions(privacyUser?.privacyTier)
 
   const body = await req.json()
   const {
@@ -123,7 +127,7 @@ export async function POST(req: NextRequest) {
   } = body
 
   if (fullE2eeWrite) {
-    if (!type || !envelopeId || encryptedPayload == null || encryptionVersion == null) {
+    if (encryptedPayload == null || encryptionVersion == null) {
       return NextResponse.json(
         { error: "Missing required E2EE fields (encryptedPayload, encryptionVersion)" },
         { status: 400 },
@@ -137,9 +141,6 @@ export async function POST(req: NextRequest) {
     }
     if (!validateTransactionEncryptedPayload(encryptedPayload)) {
       return NextResponse.json({ error: "Invalid encryptedPayload" }, { status: 400 })
-    }
-    if (!TXN_TYPES.has(type)) {
-      return NextResponse.json({ error: "type must be expense or credit" }, { status: 400 })
     }
     if (clientId !== undefined && typeof clientId === "string" && !isRandomTransactionId(clientId)) {
       return NextResponse.json({ error: "id must be a random UUID for E2EE transactions" }, { status: 400 })
@@ -176,11 +177,13 @@ export async function POST(req: NextRequest) {
     explicitSats = n
   }
 
-  const envelope = await prisma.envelope.findFirst({
-    where: { id: envelopeId, userId: session.user.id },
-  })
-  if (!envelope) {
-    return NextResponse.json({ error: "Envelope not found" }, { status: 404 })
+  if (!fullE2eeWrite) {
+    const envelope = await prisma.envelope.findFirst({
+      where: { id: envelopeId, userId: session.user.id },
+    })
+    if (!envelope) {
+      return NextResponse.json({ error: "Envelope not found" }, { status: 404 })
+    }
   }
 
   if (fullE2eeWrite) {
@@ -191,24 +194,19 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Invalid syntheticCreatedAtExplicit" }, { status: 400 })
       }
     }
-    const transaction = await prisma.transaction.create({
-      data: buildFullE2eeTransactionCreateData({
-        id:
-          typeof clientId === "string" && clientId.trim()
-            ? clientId
-            : generateRandomTransactionId(),
-        userId: session.user.id,
-        envelopeId,
-        type,
-        tags: JSON.stringify(tags || []),
-        source: source && isTransactionSource(source) ? source : "manual",
-        encryptedPayload: String(encryptedPayload),
-        encryptionVersion: Number(encryptionVersion),
-        syntheticCreatedAt: explicitCreatedAt ? { explicit: explicitCreatedAt } : undefined,
-      }),
+    const transaction = await createEncryptedTransactionForUser({
+      userId: session.user.id,
+      privacyTier: privacyUser!.privacyTier,
+      publicKeyHex: privacyUser!.publicKey ?? "",
+      encryptedPayload: String(encryptedPayload),
+      encryptionVersion: Number(encryptionVersion),
+      id: typeof clientId === "string" && clientId.trim() ? clientId : undefined,
+      syntheticCreatedAt: explicitCreatedAt ? { explicit: explicitCreatedAt } : undefined,
     })
-    return NextResponse.json(jsonTxnRow(transaction), { status: 201 })
+    return NextResponse.json(jsonEncryptedTxnRow(transaction), { status: 201 })
   }
+
+  assertPlaintextTransactionWriteAllowed(privacyUser?.privacyTier)
 
   const txnDate = parseTransactionDateInput(String(date))
   if (!txnDate) {
@@ -250,11 +248,9 @@ export async function PUT(req: NextRequest) {
 
   const privacyUser = await prisma.user.findUnique({
     where: { id: session.user.id },
-    select: { privacyTier: true },
+    select: { privacyTier: true, publicKey: true },
   })
-  const fullE2eeWrite = shouldUseFullE2eeTransactionWrite({
-    privacyTier: privacyUser?.privacyTier,
-  })
+  const fullE2eeWrite = userUsesFullE2eeTransactions(privacyUser?.privacyTier)
 
   const body = await req.json()
   const {
@@ -275,17 +271,7 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ error: "Transaction ID required" }, { status: 400 })
   }
 
-  const existing = await prisma.transaction.findFirst({
-    where: { id, userId: session.user.id },
-  })
-  if (!existing) {
-    return NextResponse.json({ error: "Transaction not found" }, { status: 404 })
-  }
-
-  if (
-    fullE2eeWrite ||
-    (existing.encryptionVersion ?? 0) >= CLIENT_PAYLOAD_ENCRYPTION_VERSION
-  ) {
+  if (fullE2eeWrite) {
     if (encryptedPayload == null || encryptionVersion == null) {
       return NextResponse.json(
         { error: "encryptedPayload and encryptionVersion required for E2EE transaction update" },
@@ -301,23 +287,31 @@ export async function PUT(req: NextRequest) {
     if (!validateTransactionEncryptedPayload(encryptedPayload)) {
       return NextResponse.json({ error: "Invalid encryptedPayload" }, { status: 400 })
     }
-    const updatedE2ee = await prisma.transaction.update({
+    const existingEnc = await prisma.encryptedTransaction.findFirst({
+      where: { id, userId: session.user.id },
+    })
+    if (!existingEnc) {
+      return NextResponse.json({ error: "Transaction not found" }, { status: 404 })
+    }
+    const updatedAt = resolveSyntheticCreatedAt({ coarsenToUtcDay: true })
+    const updatedE2ee = await prisma.encryptedTransaction.update({
       where: { id },
       data: {
-        ...(envelopeId !== undefined ? { envelopeId } : {}),
-        ...(type !== undefined ? { type } : {}),
-        ...(tags !== undefined ? { tags: JSON.stringify(tags) } : {}),
         encryptedPayload: String(encryptedPayload),
         encryptionVersion: Number(encryptionVersion),
-        payee: "",
-        amount: 0,
-        notes: null,
-        satsAmount: null,
-        date: existing.date,
+        updatedAt,
       },
     })
-    return NextResponse.json(jsonTxnRow(updatedE2ee))
+    return NextResponse.json(jsonEncryptedTxnRow(updatedE2ee))
   }
+
+  const existing = await prisma.transaction.findFirst({
+    where: { id, userId: session.user.id },
+  })
+  if (!existing) {
+    return NextResponse.json({ error: "Transaction not found" }, { status: 404 })
+  }
+  assertPlaintextTransactionWriteAllowed(privacyUser?.privacyTier)
 
   if (envelopeId !== undefined) {
     if (typeof envelopeId !== "string" || envelopeId.trim() === "") {
@@ -414,6 +408,16 @@ export async function DELETE(req: NextRequest) {
   const all = searchParams.get("all")
 
   if (all === "true") {
+    const privacyUser = await prisma.user.findUnique({
+      where: { id: session.user.id },
+      select: { privacyTier: true },
+    })
+    if (userUsesFullE2eeTransactions(privacyUser?.privacyTier)) {
+      const { count } = await prisma.encryptedTransaction.deleteMany({
+        where: { userId: session.user.id },
+      })
+      return NextResponse.json({ deleted: count })
+    }
     const { count } = await prisma.transaction.deleteMany({
       where: { userId: session.user.id },
     })
@@ -422,6 +426,21 @@ export async function DELETE(req: NextRequest) {
 
   if (!id) {
     return NextResponse.json({ error: "Transaction ID required" }, { status: 400 })
+  }
+
+  const privacyUser = await prisma.user.findUnique({
+    where: { id: session.user.id },
+    select: { privacyTier: true },
+  })
+  if (userUsesFullE2eeTransactions(privacyUser?.privacyTier)) {
+    const enc = await prisma.encryptedTransaction.findFirst({
+      where: { id, userId: session.user.id },
+    })
+    if (!enc) {
+      return NextResponse.json({ error: "Transaction not found" }, { status: 404 })
+    }
+    await prisma.encryptedTransaction.delete({ where: { id } })
+    return NextResponse.json({ success: true, deletedIds: [id] })
   }
 
   const txn = await prisma.transaction.findFirst({

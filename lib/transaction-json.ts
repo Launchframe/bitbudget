@@ -1,5 +1,4 @@
 import { transactionDateFromDb } from "@/lib/transaction-dates"
-import { isFullE2eeTransactionRow } from "@/lib/transaction-record-crypto"
 
 export function parseTagsJson(raw: string): string[] {
   try {
@@ -27,20 +26,17 @@ export function jsonTxnRow(t: {
   fundingBatch?: { periodKey: string; kind: string } | null
   createdAt: Date
   updatedAt: Date
-  encryptedPayload?: string | null
-  encryptionVersion?: number
 }) {
-  const e2ee = isFullE2eeTransactionRow(t)
   return {
     id: t.id,
-    date: e2ee ? "1970-01-01" : transactionDateFromDb(t.date),
-    payee: e2ee ? "" : t.payee,
-    amount: e2ee ? 0 : t.amount,
+    date: transactionDateFromDb(t.date),
+    payee: t.payee,
+    amount: t.amount,
     type: t.type,
     envelopeId: t.envelopeId,
     tags: parseTagsJson(t.tags),
-    notes: e2ee ? null : t.notes ?? null,
-    satsAmount: e2ee ? null : t.satsAmount ?? null,
+    notes: t.notes ?? null,
+    satsAmount: t.satsAmount ?? null,
     recurringId: t.recurringId ?? null,
     source: t.source,
     excludeFromMainHistory: t.excludeFromMainHistory,
@@ -49,11 +45,36 @@ export function jsonTxnRow(t: {
     fundingBatchKind: t.fundingBatch?.kind ?? null,
     createdAt: t.createdAt.toISOString(),
     updatedAt: t.updatedAt.toISOString(),
-    ...(e2ee
-      ? {
-          encryptedPayload: t.encryptedPayload ?? null,
-          encryptionVersion: t.encryptionVersion ?? 0,
-        }
-      : {}),
+  }
+}
+
+/** Wire shape for EncryptedTransaction rows (client decrypts financial fields). */
+export function jsonEncryptedTxnRow(t: {
+  id: string
+  encryptedPayload: string
+  encryptionVersion: number
+  createdAt: Date
+  updatedAt: Date
+}) {
+  return {
+    id: t.id,
+    encryptedPayload: t.encryptedPayload,
+    encryptionVersion: t.encryptionVersion,
+    createdAt: t.createdAt.toISOString(),
+    updatedAt: t.updatedAt.toISOString(),
+  }
+}
+
+export function jsonEncryptedPendingRow(t: {
+  id: string
+  encryptedPayload: string
+  encryptionVersion: number
+  createdAt: Date
+}) {
+  return {
+    id: t.id,
+    encryptedPayload: t.encryptedPayload,
+    encryptionVersion: t.encryptionVersion,
+    createdAt: t.createdAt.toISOString(),
   }
 }

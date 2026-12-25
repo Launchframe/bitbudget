@@ -76,6 +76,8 @@ model User {
   sessions                   Session[]
   envelopes                  Envelope[]
   transactions               Transaction[]
+  encryptedTransactions      EncryptedTransaction[]
+  encryptedPendingTransactions EncryptedPendingTransaction[]
   tags                       Tag[]
   recurringTransactions      RecurringTransaction[]
   pendingTransactions        PendingTransaction[]
@@ -298,10 +300,6 @@ model Transaction {
   fundingBatchId         String?
   fundingBatch           EnvelopeFundingBatch? @relation(fields: [fundingBatchId], references: [id], onDelete: SetNull)
 
-  /// Client-encrypted payee, notes, amount, date (and optional Plaid rawInput) when encryptionVersion >= 1.
-  encryptedPayload  String?
-  encryptionVersion Int    @default(0)
-
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -319,6 +317,34 @@ model Transaction {
 // NOTE: A partial unique index on (userId, dedupeKey) WHERE dedupeKey IS NOT NULL
 // is created via raw SQL in the migration (Prisma does not support partial unique
 // indexes in the schema DSL). It powers createMany({ skipDuplicates: true }) for imports.
+
+/// Full-E2EE tier: ciphertext-only transaction storage (no plaintext financial columns).
+model EncryptedTransaction {
+  id                String   @id @default(uuid())
+  userId            String
+  encryptedPayload  String
+  encryptionVersion Int      @default(1)
+  createdAt         DateTime
+  updatedAt         DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, updatedAt])
+}
+
+/// Full-E2EE tier: ciphertext-only pending ingest (Plaid, capture, etc.).
+model EncryptedPendingTransaction {
+  id                String   @id @default(uuid())
+  userId            String
+  encryptedPayload  String
+  encryptionVersion Int      @default(1)
+  createdAt         DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([userId, createdAt])
+}
 
 model EnvelopeFundingBatch {
   id        String   @id @default(cuid())
@@ -566,13 +592,14 @@ model PlaidItem {
 }
 
 model PlaidImportedTransaction {
-  id                 String   @id @default(cuid())
-  userId             String
-  plaidTransactionId String   @unique
-  createdAt          DateTime @default(now())
+  id                    String   @id @default(cuid())
+  userId                String
+  plaidTransactionIdHash String
+  createdAt             DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([userId, plaidTransactionIdHash])
   @@index([userId])
 }
 

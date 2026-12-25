@@ -8,7 +8,7 @@ import { decryptFieldAsymmetric, looksLikeAsymmetricCiphertext } from "@/lib/cry
 import { ENCRYPTED_DISPLAY } from "@/lib/encrypted-display"
 import { compareTransactionsDesc, type Transaction, type TransactionSource } from "@/lib/data"
 import { hydrateTransactionFromApi } from "@/lib/transaction-api-client"
-import { isFullE2eeTransactionRow } from "@/lib/transaction-record-crypto"
+import { isEncryptedSplitRow } from "@/lib/transaction-record-crypto"
 
 export { ENCRYPTED_DISPLAY } from "@/lib/encrypted-display"
 
@@ -453,7 +453,7 @@ function decryptSensitiveFields(
   row: ApiTransactionRow,
   secretKey: Uint8Array,
 ): Pick<CachedTransaction, "payee" | "notes" | "amount" | "date" | "isDecrypted"> {
-  if (isFullE2eeTransactionRow(row)) {
+  if (isEncryptedSplitRow(row)) {
     const hydrated = hydrateTransactionFromApi(row as Transaction & typeof row, secretKey)
     return {
       payee: hydrated.payee,

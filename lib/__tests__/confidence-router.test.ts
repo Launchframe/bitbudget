@@ -7,6 +7,8 @@ vi.mock("@/lib/db", () => ({
     envelope: { findFirst: vi.fn() },
     transaction: { create: vi.fn() },
     pendingTransaction: { create: vi.fn() },
+    encryptedTransaction: { create: vi.fn() },
+    encryptedPendingTransaction: { create: vi.fn() },
   },
 }))
 
@@ -218,7 +220,7 @@ describe("routeTransaction", () => {
     expect(call.data.tags).toBe("[]")
   })
 
-  it("full_e2ee plaid ingest stores only ciphertext payload (no cleartext payee/amount/date/rawInput)", async () => {
+  it("full_e2ee live ingest writes EncryptedTransaction only (no plaintext Transaction row)", async () => {
     const { webcrypto } = await import("node:crypto")
     if (!globalThis.crypto) {
       globalThis.crypto = webcrypto as unknown as Crypto
@@ -246,7 +248,9 @@ describe("routeTransaction", () => {
       privacyTier: "full_e2ee",
     } as never)
     vi.mocked(prisma.envelope.findFirst).mockResolvedValue({ id: "env1" } as never)
-    vi.mocked(prisma.transaction.create).mockResolvedValue({ id: "t-e2ee" } as never)
+    vi.mocked(prisma.encryptedTransaction.create).mockResolvedValue({
+      id: "11111111-1111-4111-8111-111111111111",
+    } as never)
 
     await routeTransaction("u1", {
       payee: "Whole Foods",
@@ -255,16 +259,15 @@ describe("routeTransaction", () => {
       confidence: 0.95,
       source: "plaid",
       suggestedEnvelopeId: "env1",
-      rawInput: JSON.stringify({ plaid_transaction_id: "tx_abc", category: { primary: "FOOD" } }),
+      category: "FOOD",
+      plaidTransactionId: "tx_abc",
     })
 
-    const call = vi.mocked(prisma.transaction.create).mock.calls[0][0]
-    expect(call.data.payee).toBe("")
-    expect(call.data.amount).toBe(0)
-    expect(call.data.notes).toBeNull()
-    expect(typeof call.data.encryptedPayload).toBe("string")
-    expect(call.data.encryptedPayload).not.toContain("Whole Foods")
-    expect(call.data.encryptedPayload).not.toContain("FOOD")
-    expect(call.data.encryptionVersion).toBe(1)
+    expect(prisma.transaction.create).not.toHaveBeenCalled()
+    const call = vi.mocked(prisma.encryptedTransaction.create).mock.calls[0]![0]!
+    const data = call.data as { encryptedPayload: string }
+    expect(data.encryptedPayload).not.toContain("Whole Foods")
+    expect(data.encryptedPayload).not.toContain("FOOD")
+    expect(data.encryptedPayload).not.toContain("42.5")
   })
 })
