@@ -28,6 +28,8 @@ import {
   OnboardingDismissibleHint,
 } from "@/components/onboarding-dismissible-hint"
 import { PlaidConnectionsSection } from "@/components/plaid-connections-section"
+import { OnboardingPrivacyTierCard } from "@/components/onboarding-privacy-tier-card"
+import { PRIVACY_TIER_STANDARD, type PrivacyTier } from "@/lib/privacy-tier"
 import { Spinner } from "@/components/ui/spinner"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { Button } from "@/components/ui/button"
@@ -437,6 +439,8 @@ export default function OnboardingPage() {
   const [refError, setRefError] = useState<string | null>(null)
   const [completeFinishError, setCompleteFinishError] = useState<string | null>(null)
   const [setupApiError, setSetupApiError] = useState<string | null>(null)
+  const [privacyTierChoice, setPrivacyTierChoice] = useState<PrivacyTier>(PRIVACY_TIER_STANDARD)
+  const [fullE2eeFeatureEnabled, setFullE2eeFeatureEnabled] = useState<boolean | null>(null)
 
   const refreshEnvelopeUsage = useCallback(async () => {
     setEnvelopeUsageLoading(true)
@@ -753,8 +757,14 @@ export default function OnboardingPage() {
 
         let txCount = 0
         if (settingsRes.ok) {
-          const settings = (await settingsRes.json()) as { transactionCount?: unknown }
+          const settings = (await settingsRes.json()) as {
+            transactionCount?: unknown
+            fullE2eeFeatureEnabled?: unknown
+          }
           txCount = typeof settings.transactionCount === "number" ? settings.transactionCount : 0
+          if (typeof settings.fullE2eeFeatureEnabled === "boolean") {
+            setFullE2eeFeatureEnabled(settings.fullE2eeFeatureEnabled)
+          }
         }
         setCanSkipOnboarding(txCount >= 1)
 
@@ -1363,7 +1373,11 @@ export default function OnboardingPage() {
       const res = await fetch("/api/user/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ onboardingComplete: true, opportunityCostEnabled }),
+        body: JSON.stringify({
+          onboardingComplete: true,
+          opportunityCostEnabled,
+          privacyTier: privacyTierChoice,
+        }),
       })
       if (res.status === 401 || res.status === 403) {
         await signOut({ callbackUrl: "/auth" })
@@ -3407,6 +3421,14 @@ export default function OnboardingPage() {
               <p className="text-sm text-muted-foreground text-center">
                 Your envelopes are ready and your data is secured.
               </p>
+              <div className="w-full max-w-md">
+                <OnboardingPrivacyTierCard
+                  value={privacyTierChoice}
+                  onChange={setPrivacyTierChoice}
+                  disabled={loading}
+                  fullE2eeFeatureEnabled={fullE2eeFeatureEnabled}
+                />
+              </div>
               {setupApiError ? (
                 <div
                   role="alert"

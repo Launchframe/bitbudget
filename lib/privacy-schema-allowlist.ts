@@ -13,6 +13,8 @@ export const CLIENT_ENCRYPTED_FIELDS = new Set<string>([
   "RunwayPlan.encryptedPayload",
   "BtcLoan.encryptedPayload",
   "PendingBtcSale.encryptedPayload",
+  "EncryptedTransaction.encryptedPayload",
+  "EncryptedPendingTransaction.encryptedPayload",
   "PendingStatementBatch.transactions",
   "PayeeDisplayAlias.sourceNormalized",
   "PayeeDisplayAlias.canonicalPayee",

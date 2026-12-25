@@ -13,6 +13,7 @@ import {
 import { mapWithConcurrency } from "@/lib/map-with-concurrency"
 import { isPaydayForUser, type PaydayUserFields } from "@/lib/payday-cadence"
 import { prisma } from "@/lib/db"
+import { userUsesFullE2eeTransactions } from "@/lib/privacy-tier"
 import { closePreviousPeriodGoal, openCurrentPeriodGoal } from "@/lib/savings-goal-cron"
 
 /** Max users processed in parallel during envelope funding cron. */
@@ -20,6 +21,7 @@ export const ENVELOPE_FUNDING_CRON_CONCURRENCY = 5
 
 type FundingCronUserRow = {
   id: string
+  privacyTier: string
   payCadence: string
   payDays: number[]
   payDayOfWeek: number | null
@@ -61,6 +63,10 @@ export async function processFundingCronUser(
     allocationLegsCreated: 0,
     fundTransactionsCreated: 0,
     achievementsDetected: 0,
+  }
+
+  if (userUsesFullE2eeTransactions(u.privacyTier)) {
+    return partial
   }
 
   let goalClosed = false
@@ -106,6 +112,7 @@ export async function processEnvelopeFundingCron(asOf?: Date): Promise<EnvelopeF
     where: fundingCronUserWhere(now),
     select: {
       id: true,
+      privacyTier: true,
       payCadence: true,
       payDays: true,
       payDayOfWeek: true,

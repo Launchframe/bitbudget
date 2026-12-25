@@ -17,6 +17,7 @@ import {
   savingsEnvelopeBalanceAllTime,
 } from "@/lib/envelope-balance-server"
 import { encryptFieldForUser } from "@/lib/server-encrypt"
+import { guardUserPlaintextTransactionWrite } from "@/lib/transaction-tier-router"
 
 const EMPTY_TAGS = "[]"
 
@@ -134,6 +135,7 @@ export async function createRebalanceBatch(
   options?: CreateRebalanceBatchOptions,
 ): Promise<number> {
   if (entries.length === 0) return 0
+  await guardUserPlaintextTransactionWrite(userId)
 
   const user = await prisma.user.findUnique({
     where: { id: userId },

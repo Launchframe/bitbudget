@@ -7,6 +7,9 @@ const txTransactionCreate = vi.fn()
 
 vi.mock("@/lib/db", () => ({
   prisma: {
+    user: {
+      findUnique: vi.fn().mockResolvedValue({ privacyTier: "standard" }),
+    },
     $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
       fn({
         recurringTransaction: {

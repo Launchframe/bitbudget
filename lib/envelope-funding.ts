@@ -1,6 +1,8 @@
 import { randomUUID } from "crypto"
 import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/db"
+import { guardUserPlaintextTransactionWrite } from "@/lib/transaction-tier-router"
+import { userUsesFullE2eeTransactions } from "@/lib/privacy-tier"
 import {
   ENVELOPE_FUNDING_BATCH_KIND_FUND,
   LEDGER_ALLOCATION_PAYEE_LABEL,
@@ -129,6 +131,7 @@ async function createFundingLeg(
  * PayPeriod: credit paycheck slice to Savings only (no allocation legs).
  */
 export async function creditPaycheckToSavings(userId: string, runDateUtc?: Date): Promise<number> {
+  await guardUserPlaintextTransactionWrite(userId)
   const now = runDateUtc ?? new Date()
   const dailyAllowed = isDailyPayCadenceAllowed()
 
@@ -258,6 +261,7 @@ export async function processMonthlyBudgetAllocations(
   userId: string,
   runDateUtc?: Date,
 ): Promise<number> {
+  await guardUserPlaintextTransactionWrite(userId)
   const now = runDateUtc ?? new Date()
   if (!isBudgetAllocationDay(now)) return 0
 
@@ -506,6 +510,7 @@ async function resolveIrregularEnvelopeAmounts(
 
 /** Manual irregular income: Savings credit; optional user-chosen envelope legs. */
 export async function createIrregularIncomeBatch(input: IrregularIncomeInput): Promise<number> {
+  await guardUserPlaintextTransactionWrite(input.userId)
   const pk = input.publicKey?.trim()
   if (!pk) return 0
 
@@ -825,6 +830,17 @@ export async function createRetroMissedPaycheckBatch(
   userId: string,
   runDateUtc?: Date,
 ): Promise<{ ok: true; grossUsd: number; created: number } | { ok: false; error: string }> {
+  const tierRow = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { privacyTier: true },
+  })
+  if (userUsesFullE2eeTransactions(tierRow?.privacyTier)) {
+    return {
+      ok: false,
+      error: "Catch-up paycheck is not available for accounts using full end-to-end encryption.",
+    }
+  }
+
   const status = await getRetroMissedPaycheckStatus(userId, runDateUtc)
   if (status.reason === "already_applied") return { ok: false, error: "Catch-up paycheck was already added." }
   if (!status.eligible || status.reason) {

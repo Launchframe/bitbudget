@@ -1,9 +1,17 @@
 import { prisma } from "./db"
+import { CLIENT_PAYLOAD_ENCRYPTION_VERSION } from "./client-encrypted-payload"
 import { encryptFieldForUser } from "./server-encrypt"
+import { userUsesFullE2eeTransactions } from "./privacy-tier"
+import {
+  assertEncryptionPublicKeyPresent,
+  createEncryptedPendingForUser,
+  createEncryptedTransactionForUser,
+  sealJsonForUser,
+} from "./transaction-tier-router"
+import { looksLikeAsymmetricCiphertext } from "./crypto"
 
 export const HIGH_CONFIDENCE_THRESHOLD = 0.75
 
-/** The highest confidence value that still routes to pending (for untrusted paths). */
 export const MAX_CONFIDENCE_WITHOUT_TOKEN = HIGH_CONFIDENCE_THRESHOLD - 0.01
 
 export function routeByConfidence(confidence: number): "live" | "pending" {
@@ -21,7 +29,7 @@ export class EncryptionSetupRequiredError extends Error {
   }
 }
 
-interface ParsedTransaction {
+export interface ParsedTransactionForRoute {
   payee: string
   amount: number
   date: Date
@@ -31,6 +39,8 @@ interface ParsedTransaction {
   source: string
   rawInput?: string | null
   tags?: string | null
+  category?: string | null
+  plaidTransactionId?: string | null
 }
 
 function requireEncryptedField(
@@ -47,14 +57,80 @@ function requireEncryptedField(
 
 export async function routeTransaction(
   userId: string,
-  parsed: ParsedTransaction
+  parsed: ParsedTransactionForRoute,
 ) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { publicKey: true },
+    select: { publicKey: true, privacyTier: true },
   })
 
-  if (!user?.publicKey?.trim()) {
+  const privacyTier = user?.privacyTier ?? "standard"
+  const publicKey = user?.publicKey?.trim() ?? null
+  const fullE2ee = userUsesFullE2eeTransactions(privacyTier)
+
+  if (fullE2ee) {
+    assertEncryptionPublicKeyPresent(publicKey)
+    const route = routeByConfidence(parsed.confidence)
+    let effectiveSuggestedEnvelopeId = parsed.suggestedEnvelopeId ?? null
+
+    const pendingPayload = {
+      source: parsed.source,
+      payee: parsed.payee,
+      amount: parsed.amount,
+      date: parsed.date.toISOString().slice(0, 10),
+      notes: parsed.notes ?? null,
+      suggestedEnvelopeId: effectiveSuggestedEnvelopeId,
+      confidence: parsed.confidence,
+      category: parsed.category ?? null,
+      plaidTransactionId: parsed.plaidTransactionId ?? null,
+      tags: parsed.tags ?? "[]",
+    }
+
+    if (route === "live" && parsed.suggestedEnvelopeId) {
+      const envelope = await prisma.envelope.findFirst({
+        where: { id: parsed.suggestedEnvelopeId, userId, archived: false },
+      })
+      if (envelope) {
+        const encryptedPayload = sealJsonForUser(publicKey!, {
+          envelopeId: parsed.suggestedEnvelopeId,
+          type: "expense",
+          tags: JSON.parse(parsed.tags ?? "[]"),
+          source: parsed.source,
+          payee: parsed.payee,
+          notes: parsed.notes ?? null,
+          amount: parsed.amount,
+          date: parsed.date.toISOString().slice(0, 10),
+          satsAmount: null,
+        })
+        const transaction = await createEncryptedTransactionForUser({
+          userId,
+          privacyTier,
+          publicKeyHex: publicKey!,
+          encryptedPayload,
+          encryptionVersion: CLIENT_PAYLOAD_ENCRYPTION_VERSION,
+        })
+        return { route: "live" as const, id: transaction.id }
+      }
+      effectiveSuggestedEnvelopeId = null
+      console.warn(
+        `[confidence-router] envelope ${parsed.suggestedEnvelopeId} not found for user ${userId}; routing to pending`,
+      )
+    }
+
+    const encryptedPayload = sealJsonForUser(publicKey!, {
+      ...pendingPayload,
+      suggestedEnvelopeId: effectiveSuggestedEnvelopeId,
+    })
+    const pending = await createEncryptedPendingForUser({
+      userId,
+      privacyTier,
+      publicKeyHex: publicKey!,
+      encryptedPayload,
+    })
+    return { route: "pending" as const, id: pending.id }
+  }
+
+  if (!publicKey) {
     const hasSensitiveText =
       String(parsed.payee ?? "").trim() !== "" ||
       (parsed.notes != null && String(parsed.notes).trim() !== "")
@@ -64,16 +140,11 @@ export async function routeTransaction(
   }
 
   const encryptedPayee =
-    requireEncryptedField(parsed.payee, user?.publicKey) ?? parsed.payee
+    requireEncryptedField(parsed.payee, publicKey) ?? parsed.payee
   const encryptedNotes =
-    requireEncryptedField(parsed.notes, user?.publicKey) ??
-    parsed.notes ??
-    null
+    requireEncryptedField(parsed.notes, publicKey) ?? parsed.notes ?? null
 
   const route = routeByConfidence(parsed.confidence)
-
-  // When the suggested envelope fails the ownership check, null it out so the
-  // pending transaction doesn't carry a dangling reference to a foreign envelope.
   let effectiveSuggestedEnvelopeId = parsed.suggestedEnvelopeId ?? null
 
   if (route === "live" && parsed.suggestedEnvelopeId) {
@@ -96,12 +167,16 @@ export async function routeTransaction(
       })
       return { route: "live" as const, id: transaction.id }
     }
-    // Envelope not found or does not belong to this user — downgrade to pending
-    // and clear the reference so the review UI doesn't try to display a foreign envelope.
     effectiveSuggestedEnvelopeId = null
     console.warn(
       `[confidence-router] envelope ${parsed.suggestedEnvelopeId} not found for user ${userId}; routing to pending`,
     )
+  }
+
+  let pendingRawInput = parsed.rawInput ?? null
+  if (pendingRawInput && publicKey && !looksLikeAsymmetricCiphertext(pendingRawInput)) {
+    pendingRawInput =
+      requireEncryptedField(pendingRawInput, publicKey) ?? pendingRawInput
   }
 
   const pending = await prisma.pendingTransaction.create({
@@ -114,7 +189,7 @@ export async function routeTransaction(
       notes: encryptedNotes,
       suggestedEnvelopeId: effectiveSuggestedEnvelopeId,
       confidence: parsed.confidence,
-      rawInput: parsed.rawInput,
+      rawInput: pendingRawInput,
       tags: parsed.tags,
     },
   })

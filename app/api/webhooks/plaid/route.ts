@@ -1,13 +1,10 @@
 import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/db"
 import { plaidClient } from "@/lib/plaid"
-import { matchEnvelope } from "@/lib/envelope-matcher"
-import { routeTransaction } from "@/lib/confidence-router"
+import { ingestPlaidAddedTransaction } from "@/lib/plaid-account-sync"
 import crypto from "crypto"
 import { activateReferral } from "@/lib/referral"
 import { requirePremiumOrTrialOrReferralBankLinkPending } from "@/lib/subscription"
-import { Prisma } from "@prisma/client"
-
 export async function POST(req: NextRequest) {
   const rawBody = await req.text()
 
@@ -83,52 +80,9 @@ export async function POST(req: NextRequest) {
         const { added, has_more, next_cursor } = syncResponse.data
 
         for (const txn of added) {
-          let claimId: string
-          try {
-            const row = await prisma.plaidImportedTransaction.create({
-              data: {
-                userId: plaidItem.user.id,
-                plaidTransactionId: txn.transaction_id,
-              },
-              select: { id: true },
-            })
-            claimId = row.id
-          } catch (e) {
-            if (
-              e instanceof Prisma.PrismaClientKnownRequestError &&
-              e.code === "P2002"
-            ) {
-              continue
-            }
-            throw e
-          }
-
-          try {
-            const envelopeMatch = await matchEnvelope(
-              plaidItem.user.id,
-              txn.name || txn.merchant_name || "Unknown",
-              txn.personal_finance_category?.primary,
-            )
-
-            await routeTransaction(plaidItem.user.id, {
-              payee: txn.merchant_name || txn.name || "Unknown",
-              amount: Math.abs(txn.amount),
-              date: new Date(txn.date),
-              source: "plaid",
-              suggestedEnvelopeId: envelopeMatch?.envelopeId ?? null,
-              confidence: envelopeMatch?.confidence ?? 0.3,
-              rawInput: JSON.stringify({
-                plaid_transaction_id: txn.transaction_id,
-                category: txn.personal_finance_category,
-              }),
-            })
-            processed++
-          } catch (routeErr) {
-            await prisma.plaidImportedTransaction.delete({
-              where: { id: claimId },
-            })
-            throw routeErr
-          }
+          const outcome = await ingestPlaidAddedTransaction(plaidItem.user.id, txn)
+          if (outcome === "duplicate") continue
+          if (outcome === "routed") processed++
         }
 
         cursor = next_cursor

@@ -10,6 +10,10 @@ import {
   parseCalendarDateString,
   RECURRING_TXN_TYPES,
 } from "@/lib/recurring-field-validation"
+import {
+  guardUserPlaintextTransactionWrite,
+  PlaintextTransactionWriteForbiddenError,
+} from "@/lib/transaction-tier-router"
 
 const VALID_CADENCES = ["weekly", "biweekly", "monthly", "quarterly", "annual"]
 
@@ -102,6 +106,15 @@ export async function POST(req: NextRequest) {
   const btcPrice = await getBtcPriceForDate(dateStr)
   const normalizedPayee = payee.trim()
   const normalizedEnvelopeId = envelopeId.trim()
+
+  try {
+    await guardUserPlaintextTransactionWrite(userId)
+  } catch (e) {
+    if (e instanceof PlaintextTransactionWriteForbiddenError) {
+      return NextResponse.json({ error: e.message }, { status: 403 })
+    }
+    throw e
+  }
 
   const [recurring, transaction] = await prisma.$transaction(async (tx) => {
     const rec = await tx.recurringTransaction.create({

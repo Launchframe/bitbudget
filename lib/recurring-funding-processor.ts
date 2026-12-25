@@ -15,6 +15,7 @@ import {
   type RebalanceRuleConfig,
 } from "@/lib/recurring-funding-config"
 import { nextRunFromFrequency } from "@/lib/recurring-funding-schedule"
+import { userUsesFullE2eeTransactions } from "@/lib/privacy-tier"
 
 type DueRuleRow = {
   id: string
@@ -198,12 +199,24 @@ export async function processAllRecurringFundingRules(asOf?: Date): Promise<{
       nextRunAt: { lte: endOfDay },
     },
     orderBy: [{ userId: "asc" }, { nextRunAt: "asc" }],
+    include: {
+      user: { select: { privacyTier: true } },
+    },
   })
 
   let legsCreated = 0
-  for (const rule of due) {
-    legsCreated += await processOneRecurringFundingRule(rule, asOf)
+  let rulesProcessed = 0
+  for (const { user, ...rule } of due) {
+    if (userUsesFullE2eeTransactions(user.privacyTier)) {
+      continue
+    }
+    try {
+      legsCreated += await processOneRecurringFundingRule(rule, asOf)
+      rulesProcessed += 1
+    } catch {
+      // Isolate failures so one user/rule does not abort the cron batch.
+    }
   }
 
-  return { rulesProcessed: due.length, legsCreated }
+  return { rulesProcessed, legsCreated }
 }

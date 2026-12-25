@@ -10,6 +10,7 @@ import {
 } from "@/lib/privacy-policy-content"
 import {
   findAllowlistPolicyGaps,
+  findEncryptedSplitTableViolations,
   findUnaccountedSensitiveFields,
   loadDefaultSchemaText,
 } from "@/lib/privacy-schema-audit"
@@ -28,6 +29,11 @@ describe("prisma schema privacy audit", () => {
     const schema = loadDefaultSchemaText()
     const violations = findUnaccountedSensitiveFields(schema)
     expect(violations).toEqual([])
+  })
+
+  it("Encrypted* split tables have no plaintext financial columns", () => {
+    const schema = loadDefaultSchemaText()
+    expect(findEncryptedSplitTableViolations(schema)).toEqual([])
   })
 
   it("requires allowlisted plaintext fields to appear in privacy policy copy", () => {

@@ -15,8 +15,36 @@ export interface SchemaFieldRef {
 
 const SENSITIVE_TYPES = new Set(["String", "Json", "Decimal", "BigInt", "Int", "Float"])
 
+/** All Prisma scalar types for ciphertext-only table audit. */
+const PRISMA_SCALAR_TYPES = new Set([
+  "String",
+  "Int",
+  "BigInt",
+  "Float",
+  "Decimal",
+  "Boolean",
+  "DateTime",
+  "Json",
+  "Bytes",
+])
+
 /** Models that store sensitive scalars in `encryptedPayload`; legacy columns are migration-only. */
 const CLIENT_PAYLOAD_MODELS = new Set(["RunwayPlan", "BtcLoan", "PendingBtcSale"])
+
+/** Ciphertext-only tables — must not expose plaintext financial String/Json columns. */
+export const ENCRYPTED_SPLIT_TABLE_MODELS = new Set([
+  "EncryptedTransaction",
+  "EncryptedPendingTransaction",
+])
+
+const ENCRYPTED_SPLIT_ALLOWED_SCALAR_FIELDS = new Set([
+  "id",
+  "userId",
+  "encryptedPayload",
+  "encryptionVersion",
+  "createdAt",
+  "updatedAt",
+])
 
 function isLegacyPayloadShadowField(model: string, field: string): boolean {
   if (!CLIENT_PAYLOAD_MODELS.has(model)) return false
@@ -24,7 +52,10 @@ function isLegacyPayloadShadowField(model: string, field: string): boolean {
   return isSensitiveSchemaField(field)
 }
 
-export function parsePrismaSchemaFields(schemaText: string): SchemaFieldRef[] {
+function parsePrismaModelScalarFields(
+  schemaText: string,
+  typeFilter: Set<string>,
+): SchemaFieldRef[] {
   const fields: SchemaFieldRef[] = []
   let currentModel: string | null = null
 
@@ -47,11 +78,19 @@ export function parsePrismaSchemaFields(schemaText: string): SchemaFieldRef[] {
     const fieldName = fieldMatch[1]
     let fieldType = fieldMatch[2]
     if (fieldType.endsWith("?")) fieldType = fieldType.slice(0, -1)
-    if (!SENSITIVE_TYPES.has(fieldType)) continue
+    if (!typeFilter.has(fieldType)) continue
     fields.push({ model: currentModel, field: fieldName, type: fieldType })
   }
 
   return fields
+}
+
+export function parsePrismaSchemaScalarFields(schemaText: string): SchemaFieldRef[] {
+  return parsePrismaModelScalarFields(schemaText, PRISMA_SCALAR_TYPES)
+}
+
+export function parsePrismaSchemaFields(schemaText: string): SchemaFieldRef[] {
+  return parsePrismaModelScalarFields(schemaText, SENSITIVE_TYPES)
 }
 
 export function isSensitiveSchemaField(fieldName: string): boolean {
@@ -63,6 +102,16 @@ export function loadDefaultSchemaText(repoRoot = process.cwd()): string {
   return readFileSync(join(repoRoot, "prisma", "schema.prisma"), "utf8")
 }
 
+export function findEncryptedSplitTableViolations(schemaText: string): SchemaFieldRef[] {
+  const violations: SchemaFieldRef[] = []
+  for (const ref of parsePrismaSchemaScalarFields(schemaText)) {
+    if (!ENCRYPTED_SPLIT_TABLE_MODELS.has(ref.model)) continue
+    if (ENCRYPTED_SPLIT_ALLOWED_SCALAR_FIELDS.has(ref.field)) continue
+    violations.push(ref)
+  }
+  return violations
+}
+
 export function findUnaccountedSensitiveFields(
   schemaText: string,
 ): SchemaFieldRef[] {
@@ -72,6 +121,7 @@ export function findUnaccountedSensitiveFields(
   const violations: SchemaFieldRef[] = []
 
   for (const ref of parsePrismaSchemaFields(schemaText)) {
+    if (ENCRYPTED_SPLIT_TABLE_MODELS.has(ref.model)) continue
     if (!isSensitiveSchemaField(ref.field)) continue
     if (isLegacyPayloadShadowField(ref.model, ref.field)) continue
     const key = `${ref.model}.${ref.field}`

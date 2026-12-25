@@ -25,6 +25,7 @@ import { ENVELOPE_FUNDING_BATCH_KIND_FUND } from "../constants"
 
 vi.mock("@/lib/db", () => ({
   prisma: {
+    user: { findUnique: vi.fn().mockResolvedValue({ privacyTier: "standard" }) },
     $transaction: vi.fn(),
     envelope: { findMany: vi.fn() },
   },

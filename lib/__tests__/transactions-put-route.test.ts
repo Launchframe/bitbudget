@@ -8,6 +8,7 @@ vi.mock("@/lib/btc-price", () => ({
 }))
 vi.mock("@/lib/db", () => ({
   prisma: {
+    user: { findUnique: vi.fn() },
     transaction: { findFirst: vi.fn(), update: vi.fn() },
     envelope: { findFirst: vi.fn() },
   },
@@ -25,6 +26,7 @@ describe("PUT /api/transactions satsAmount", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(auth).mockResolvedValue({ user: { id: userId } } as never)
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({ privacyTier: "standard" } as never)
     vi.mocked(prisma.transaction.findFirst).mockResolvedValue({
       id: txnId,
       userId,
