@@ -13,6 +13,7 @@ import {
   loadIgnoredPayeeMappingSuggestions,
   addIgnoredPayeeMappingSuggestions,
 } from "@/lib/payee-mapping-dismissals"
+import { isPayeeAliasSaveError } from "@/lib/payee-alias-errors"
 import { fetchDecryptedPayeeAliases, postPayeeAliasUpsert } from "@/lib/payee-alias-storage"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -118,6 +119,12 @@ export function PayeeMappingsSettings() {
       setNewSource("")
       setNewCanonical("")
       loadAliases()
+    } catch (error) {
+      if (isPayeeAliasSaveError(error)) {
+        setFormError(error.message)
+        return
+      }
+      setFormError("Could not save mapping")
     } finally {
       setFormBusy(false)
     }

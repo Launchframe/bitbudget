@@ -254,7 +254,6 @@ interface AppContextValue {
   /** After destructive reset API success — block old passphrase unlock until new setup. */
   applyServerEncryptionReset: () => void
   encryptForStorage: (plaintext: string) => Promise<string>
-  decryptFromStorage: (stored: string) => string
   /**
    * Run a callback with the in-memory privacy key while unlocked.
    * Returns null when the session is locked. Do not persist the key.
@@ -1588,17 +1587,6 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
     return encryptFieldAsymmetric(plaintext, publicKeyRef.current)
   }, [])
 
-  const decryptFromStorage = useCallback((stored: string): string => {
-    if (!stored) return stored
-    const sk = privacyKeyRef.current
-    if (!sk || !looksLikeAsymmetricCiphertext(stored)) return stored
-    try {
-      return decryptFieldAsymmetric(stored, sk)
-    } catch {
-      return looksLikeAsymmetricCiphertext(stored) ? ENCRYPTED_DISPLAY : stored
-    }
-  }, [])
-
   const withPrivacyKey = useCallback(async <T,>(fn: (key: Uint8Array) => T | Promise<T>): Promise<T | null> => {
     const key = privacyKeyRef.current
     if (!key) return null
@@ -1914,7 +1902,6 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
         clearLocalTransactionCache,
         applyServerEncryptionReset,
         encryptForStorage,
-        decryptFromStorage,
         withPrivacyKey,
         makeImportDedupeKeyComputer,
         logout,

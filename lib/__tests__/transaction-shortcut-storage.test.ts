@@ -7,6 +7,7 @@ import {
   generatePrivacyKey,
   looksLikeAsymmetricCiphertext,
 } from "@/lib/crypto"
+import { ShortcutSaveError } from "@/lib/payee-alias-errors"
 import {
   decryptTransactionShortcutRow,
   prepareShortcutSensitiveFields,
@@ -41,6 +42,12 @@ describe("transaction shortcut storage", () => {
     )
     expect(decoded.payee).toBe("Coffee Shop")
     expect(decoded.label).toBe("Morning coffee")
+  })
+
+  it("refuses plaintext storage when encrypt does not produce ciphertext", async () => {
+    await expect(
+      prepareShortcutSensitiveFields("Coffee", null, async (p) => p),
+    ).rejects.toBeInstanceOf(ShortcutSaveError)
   })
 
   it("passes through legacy plaintext shortcuts", () => {

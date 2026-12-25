@@ -4,18 +4,17 @@ import { prisma } from "@/lib/db"
 import { looksLikeAsymmetricCiphertext } from "@/lib/crypto"
 import { normalizePayeeKey } from "@/lib/payee-canonical"
 import {
-  ALIAS_LOOKUP_PREFIX,
+  isValidEncryptedAliasLookupKey,
   legacyPayeeAliasLookupKey,
 } from "@/lib/payee-alias-storage"
 
-const MAX_PLAINTEXT_LEN = 200
 const MAX_CIPHER_LEN = 12_000
 
-function validateStoredField(value: string): string | null {
-  const cipher = looksLikeAsymmetricCiphertext(value)
-  const max = cipher ? MAX_CIPHER_LEN : MAX_PLAINTEXT_LEN
-  if (!value || value.length > max) return "Field too long"
-  if (cipher && value.length < 48) return "Invalid ciphertext"
+function validateCiphertextField(value: string): string | null {
+  if (!value || value.length > MAX_CIPHER_LEN) return "Field too long"
+  if (!looksLikeAsymmetricCiphertext(value) || value.length < 48) {
+    return "Encrypted field required"
+  }
   return null
 }
 
@@ -57,54 +56,39 @@ export async function POST(req: NextRequest) {
   }
 
   const raw = body as Record<string, unknown>
-  let sourceLookupKey: string
-  let sourceNormalized: string
-  let canonicalPayee: string
 
-  const encCanonical =
-    typeof raw.canonicalPayee === "string" ? raw.canonicalPayee.trim() : ""
-  const encSourceNorm =
+  if (typeof raw.sourceLabel === "string" && raw.sourceLabel.trim()) {
+    return NextResponse.json({ error: "Plaintext alias writes are not allowed" }, { status: 400 })
+  }
+
+  const sourceLookupKey =
+    typeof raw.sourceLookupKey === "string" ? raw.sourceLookupKey.trim().toLowerCase() : ""
+  const sourceNormalized =
     typeof raw.sourceNormalized === "string" ? raw.sourceNormalized.trim() : ""
-  const lookupFromClient =
-    typeof raw.sourceLookupKey === "string" ? raw.sourceLookupKey.trim() : ""
+  const canonicalPayee =
+    typeof raw.canonicalPayee === "string" ? raw.canonicalPayee.trim() : ""
 
-  if (looksLikeAsymmetricCiphertext(encCanonical)) {
-    if (!lookupFromClient.startsWith(ALIAS_LOOKUP_PREFIX)) {
-      return NextResponse.json({ error: "sourceLookupKey required for encrypted alias" }, { status: 400 })
+  if (!isValidEncryptedAliasLookupKey(sourceLookupKey)) {
+    return NextResponse.json({ error: "Invalid sourceLookupKey" }, { status: 400 })
+  }
+
+  for (const field of [sourceNormalized, canonicalPayee]) {
+    const err = validateCiphertextField(field)
+    if (err) return NextResponse.json({ error: err }, { status: 400 })
+  }
+
+  const migrationLabel =
+    typeof raw.migrationSourceLabel === "string" ? raw.migrationSourceLabel.trim() : ""
+  if (migrationLabel) {
+    const norm = normalizePayeeKey(migrationLabel)
+    if (norm.length >= 2) {
+      await prisma.payeeDisplayAlias.deleteMany({
+        where: {
+          userId: session.user.id,
+          sourceLookupKey: legacyPayeeAliasLookupKey(norm),
+        },
+      })
     }
-    if (!looksLikeAsymmetricCiphertext(encSourceNorm)) {
-      return NextResponse.json({ error: "Encrypted sourceNormalized required" }, { status: 400 })
-    }
-    for (const field of [lookupFromClient, encSourceNorm, encCanonical]) {
-      const err = validateStoredField(field)
-      if (err) return NextResponse.json({ error: err }, { status: 400 })
-    }
-    sourceLookupKey = lookupFromClient
-    sourceNormalized = encSourceNorm
-    canonicalPayee = encCanonical
-  } else {
-    const sourceLabel =
-      typeof raw.sourceLabel === "string" ? raw.sourceLabel.trim() : ""
-    const canonicalPlain = encCanonical
-    if (!sourceLabel || !canonicalPlain) {
-      return NextResponse.json(
-        { error: "sourceLabel and canonicalPayee are required" },
-        { status: 400 },
-      )
-    }
-    if (
-      sourceLabel.length > MAX_PLAINTEXT_LEN ||
-      canonicalPlain.length > MAX_PLAINTEXT_LEN
-    ) {
-      return NextResponse.json({ error: "Field too long" }, { status: 400 })
-    }
-    const norm = normalizePayeeKey(sourceLabel)
-    if (norm.length < 2) {
-      return NextResponse.json({ error: "sourceLabel too short after normalization" }, { status: 400 })
-    }
-    sourceLookupKey = legacyPayeeAliasLookupKey(norm)
-    sourceNormalized = norm
-    canonicalPayee = canonicalPlain
   }
 
   const row = await prisma.payeeDisplayAlias.upsert({

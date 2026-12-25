@@ -447,6 +447,7 @@ export async function activateReferral(
         referrerId: referral.referrerId,
         status: "activated",
         activatedAt: { gte: monthStart, lt: monthEnd },
+        id: { not: referral.id },
       },
     })
 

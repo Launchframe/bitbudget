@@ -1,11 +1,10 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import {
-  CLIENT_ENCRYPTED_FIELDS,
-  EXCLUDED_FIELD_NAMES,
-  PLAINTEXT_SENSITIVE_ALLOWLIST,
-  SENSITIVE_FIELD_NAME_PATTERNS,
-} from "@/lib/privacy-schema-allowlist"
+  DISCLOSED_FIELD_POLICY_SNIPPETS,
+  SCHEMA_FIELD_CLASSIFICATION,
+  type SchemaFieldKind,
+} from "@/lib/privacy-schema-classification"
 
 export interface SchemaFieldRef {
   model: string
@@ -13,7 +12,7 @@ export interface SchemaFieldRef {
   type: string
 }
 
-const SENSITIVE_TYPES = new Set(["String", "Json"])
+const CLASSIFIED_TYPES = new Set(["String", "Json"])
 
 export function parsePrismaSchemaFields(schemaText: string): SchemaFieldRef[] {
   const fields: SchemaFieldRef[] = []
@@ -38,48 +37,59 @@ export function parsePrismaSchemaFields(schemaText: string): SchemaFieldRef[] {
     const fieldName = fieldMatch[1]
     let fieldType = fieldMatch[2]
     if (fieldType.endsWith("?")) fieldType = fieldType.slice(0, -1)
-    if (!SENSITIVE_TYPES.has(fieldType)) continue
+    if (!CLASSIFIED_TYPES.has(fieldType)) continue
     fields.push({ model: currentModel, field: fieldName, type: fieldType })
   }
 
   return fields
 }
 
-export function isSensitiveSchemaField(fieldName: string): boolean {
-  if (EXCLUDED_FIELD_NAMES.has(fieldName)) return false
-  return SENSITIVE_FIELD_NAME_PATTERNS.some((re) => re.test(fieldName))
-}
-
 export function loadDefaultSchemaText(repoRoot = process.cwd()): string {
   return readFileSync(join(repoRoot, "prisma", "schema.prisma"), "utf8")
 }
 
-export function findUnaccountedSensitiveFields(
-  schemaText: string,
-): SchemaFieldRef[] {
-  const allowPlain = new Set(
-    PLAINTEXT_SENSITIVE_ALLOWLIST.map((e) => `${e.model}.${e.field}`),
-  )
-  const violations: SchemaFieldRef[] = []
-
-  for (const ref of parsePrismaSchemaFields(schemaText)) {
-    if (!isSensitiveSchemaField(ref.field)) continue
-    const key = `${ref.model}.${ref.field}`
-    if (CLIENT_ENCRYPTED_FIELDS.has(key)) continue
-    if (allowPlain.has(key)) continue
-    violations.push(ref)
-  }
-
-  return violations
+export interface SchemaClassificationGap {
+  key: string
+  reason: string
 }
 
-export function findAllowlistPolicyGaps(policyBlobText: string): string[] {
-  const gaps: string[] = []
-  const lower = policyBlobText.toLowerCase()
-  for (const entry of PLAINTEXT_SENSITIVE_ALLOWLIST) {
-    if (!lower.includes(entry.policySnippet.toLowerCase())) {
-      gaps.push(`${entry.model}.${entry.field} → missing policy snippet: ${entry.policySnippet}`)
+export function findSchemaClassificationGaps(schemaText: string): SchemaClassificationGap[] {
+  const parsed = parsePrismaSchemaFields(schemaText)
+  const parsedKeys = new Set(parsed.map((p) => `${p.model}.${p.field}`))
+  const classifiedKeys = new Set(Object.keys(SCHEMA_FIELD_CLASSIFICATION))
+  const gaps: SchemaClassificationGap[] = []
+
+  for (const key of parsedKeys) {
+    if (!classifiedKeys.has(key)) {
+      gaps.push({ key, reason: "missing classification entry" })
     }
   }
+  for (const key of classifiedKeys) {
+    if (!parsedKeys.has(key)) {
+      gaps.push({ key, reason: "stale classification entry (field removed from schema)" })
+    }
+  }
+
   return gaps
+}
+
+export function findDisclosedFieldsWithoutPolicy(policyBlobText: string): string[] {
+  const lower = policyBlobText.toLowerCase()
+  const missing: string[] = []
+  for (const [key, kind] of Object.entries(SCHEMA_FIELD_CLASSIFICATION)) {
+    if (kind !== "disclosed-plaintext") continue
+    const snippet = DISCLOSED_FIELD_POLICY_SNIPPETS[key]
+    if (!snippet) {
+      missing.push(`${key} → missing DISCLOSED_FIELD_POLICY_SNIPPETS entry`)
+      continue
+    }
+    if (!lower.includes(snippet.toLowerCase())) {
+      missing.push(`${key} → policy missing snippet: ${snippet}`)
+    }
+  }
+  return missing
+}
+
+export function classifySchemaField(model: string, field: string): SchemaFieldKind | undefined {
+  return SCHEMA_FIELD_CLASSIFICATION[`${model}.${field}`]
 }

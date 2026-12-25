@@ -30,7 +30,7 @@ export function normalizeEmailForReferralIdentity(email: string): string | null 
     const plus = local.indexOf("+")
     if (plus >= 0) local = local.slice(0, plus)
     local = local.replace(/\./g, "")
-    return `${local}@${domain}`
+    return `${local}@gmail.com`
   }
   return trimmed
 }

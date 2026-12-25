@@ -45,6 +45,7 @@ import {
   type PayeeAliasRule,
   type PayeeCandidate,
 } from "@/lib/payee-canonical"
+import { isPayeeAliasSaveError, isShortcutSaveError } from "@/lib/payee-alias-errors"
 import { fetchDecryptedPayeeAliases, postPayeeAliasUpsert } from "@/lib/payee-alias-storage"
 import { prepareShortcutSensitiveFields } from "@/lib/transaction-shortcut-storage"
 import { findCollidingTransaction } from "@/lib/transaction-dedup"
@@ -232,6 +233,7 @@ export function NewTransactionDialog() {
   const [importSourcePayee, setImportSourcePayee] = useState<string | null>(null)
   const [aliasSaveBusy, setAliasSaveBusy] = useState(false)
   const [aliasSaveMessage, setAliasSaveMessage] = useState<string | null>(null)
+  const [shortcutSaveMessage, setShortcutSaveMessage] = useState<string | null>(null)
   const [receiptAttachmentPreview, setReceiptAttachmentPreview] = useState<string | null>(null)
   /** Short-lived object URL for PDF previews (see `pdfDataUrlToBlob`). */
   const [receiptPdfBlobUrl, setReceiptPdfBlobUrl] = useState<string | null>(null)
@@ -572,6 +574,10 @@ export function NewTransactionDialog() {
       const rules = await fetchDecryptedPayeeAliases(withPrivacyKey)
       setPayeeAliasRules(rules)
       setAliasSaveMessage("Saved for future imports.")
+    } catch (error) {
+      setAliasSaveMessage(
+        isPayeeAliasSaveError(error) ? error.message : "Could not save mapping",
+      )
     } finally {
       setAliasSaveBusy(false)
     }
@@ -792,21 +798,34 @@ export function NewTransactionDialog() {
     }
 
     if (saveAsShortcut) {
+      setShortcutSaveMessage(null)
       void (async () => {
-        const { payee: encPayee } = await prepareShortcutSensitiveFields(
-          savedPayee,
-          null,
-          encryptForStorage,
-        )
-        fetch("/api/shortcuts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            payee: encPayee,
-            defaultAmount: Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : null,
-            envelopeId,
-          }),
-        })
+        try {
+          const { payee: encPayee } = await prepareShortcutSensitiveFields(
+            savedPayee,
+            null,
+            encryptForStorage,
+          )
+          const shortcutRes = await fetch("/api/shortcuts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              payee: encPayee,
+              defaultAmount: Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : null,
+              envelopeId,
+            }),
+          })
+          if (!shortcutRes.ok) {
+            const err = await shortcutRes.json().catch(() => ({}))
+            setShortcutSaveMessage(
+              typeof err.error === "string" ? err.error : "Could not save shortcut",
+            )
+          }
+        } catch (error) {
+          setShortcutSaveMessage(
+            isShortcutSaveError(error) ? error.message : "Could not save shortcut",
+          )
+        }
       })()
     }
 
@@ -1243,15 +1262,20 @@ export function NewTransactionDialog() {
                 </div>
               </button>
 
-              <label className="flex items-center gap-2 text-sm text-muted-foreground">
-                <input
-                  type="checkbox"
-                  checked={saveAsShortcut}
-                  onChange={(e) => setSaveAsShortcut(e.target.checked)}
-                  className="rounded border-[#333]"
-                />
-                Save as shortcut
-              </label>
+              <div className="flex flex-col gap-1">
+                <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={saveAsShortcut}
+                    onChange={(e) => setSaveAsShortcut(e.target.checked)}
+                    className="rounded border-[#333]"
+                  />
+                  Save as shortcut
+                </label>
+                {shortcutSaveMessage && (
+                  <span className="text-xs text-muted-foreground">{shortcutSaveMessage}</span>
+                )}
+              </div>
               </div>
 
               <div className="shrink-0 border-t border-[#1F1F1F] bg-[#0D0D0D] px-6 py-4 space-y-3">

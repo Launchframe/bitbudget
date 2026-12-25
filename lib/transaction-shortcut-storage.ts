@@ -1,4 +1,5 @@
 import { looksLikeAsymmetricCiphertext } from "@/lib/crypto"
+import { ShortcutSaveError } from "@/lib/payee-alias-errors"
 import { decryptMerchantField, decryptOptionalMerchantField } from "@/lib/merchant-field-crypto"
 
 export interface TransactionShortcutApiRow {
@@ -36,10 +37,19 @@ export async function prepareShortcutSensitiveFields(
   encrypt: (plaintext: string) => Promise<string>,
 ): Promise<{ payee: string; label: string | null }> {
   const trimmedPayee = payee.trim()
-  const payeeStored = trimmedPayee ? await encrypt(trimmedPayee) : trimmedPayee
+  if (!trimmedPayee) {
+    throw new ShortcutSaveError("empty_payee")
+  }
+  const payeeStored = await encrypt(trimmedPayee)
+  if (!looksLikeAsymmetricCiphertext(payeeStored)) {
+    throw new ShortcutSaveError("privacy_key_required")
+  }
   let labelStored: string | null = null
   if (label != null && String(label).trim()) {
     labelStored = await encrypt(String(label).trim())
+    if (!looksLikeAsymmetricCiphertext(labelStored)) {
+      throw new ShortcutSaveError("encryption_failed")
+    }
   }
   return { payee: payeeStored, label: labelStored }
 }

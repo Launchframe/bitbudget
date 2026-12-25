@@ -2,12 +2,16 @@ import { hmac } from "@noble/hashes/hmac.js"
 import { sha256 } from "@noble/hashes/sha2.js"
 import { bytesToHex, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js"
 import { looksLikeAsymmetricCiphertext, uint8ToHex } from "@/lib/crypto"
+import { PayeeAliasSaveError } from "@/lib/payee-alias-errors"
 import { decryptMerchantField } from "@/lib/merchant-field-crypto"
 import { normalizePayeeKey, type PayeeAliasRule } from "@/lib/payee-canonical"
 
 export const PAYEE_ALIAS_LOOKUP_DOMAIN = "bitbudget-payee-alias-v1"
 export const ALIAS_LEGACY_LOOKUP_PREFIX = "leg:"
 export const ALIAS_LOOKUP_PREFIX = "bbk1:"
+
+/** 128-bit HMAC hex (16 bytes) after `bbk1:` prefix. */
+export const ENCRYPTED_ALIAS_LOOKUP_KEY_RE = /^bbk1:[0-9a-f]{32}$/
 
 export interface PayeeAliasApiRow {
   id: string
@@ -16,13 +20,13 @@ export interface PayeeAliasApiRow {
   canonicalPayee: string
 }
 
-export type PayeeAliasUpsertBody =
-  | { sourceLabel: string; canonicalPayee: string }
-  | {
-      sourceLookupKey: string
-      sourceNormalized: string
-      canonicalPayee: string
-    }
+export interface PayeeAliasUpsertBody {
+  sourceLookupKey: string
+  sourceNormalized: string
+  canonicalPayee: string
+  /** Plain normalized source label — used only to delete legacy `leg:` rows server-side. */
+  migrationSourceLabel: string
+}
 
 function normalizeSeedHex(seedHex: string): string {
   const hex = seedHex.trim().toLowerCase()
@@ -46,13 +50,17 @@ export function payeeAliasLookupKey(normalizedSource: string, seedHex: string): 
   return ALIAS_LOOKUP_PREFIX + bytesToHex(mac.slice(0, 16))
 }
 
+export function isValidEncryptedAliasLookupKey(sourceLookupKey: string): boolean {
+  return ENCRYPTED_ALIAS_LOOKUP_KEY_RE.test(sourceLookupKey.trim().toLowerCase())
+}
+
 export function isEncryptedPayeeAliasRow(row: {
   sourceLookupKey?: string
   canonicalPayee: string
 }): boolean {
   return (
     typeof row.sourceLookupKey === "string" &&
-    row.sourceLookupKey.startsWith(ALIAS_LOOKUP_PREFIX) &&
+    isValidEncryptedAliasLookupKey(row.sourceLookupKey) &&
     looksLikeAsymmetricCiphertext(row.canonicalPayee)
   )
 }
@@ -77,7 +85,7 @@ export function decryptPayeeAliasApiRows(
 }
 
 /**
- * Build JSON body for POST /api/payee-aliases (encrypted when `encrypt` produces ciphertext).
+ * Build encrypted JSON body for POST /api/payee-aliases. Fails closed when the privacy key is missing.
  */
 export async function preparePayeeAliasUpsertBody(
   sourceLabel: string,
@@ -88,23 +96,28 @@ export async function preparePayeeAliasUpsertBody(
   const src = sourceLabel.trim()
   const canon = canonicalPayee.trim()
   const norm = normalizePayeeKey(src)
-  const canonEnc = await encrypt(canon)
-  if (
-    privacyKeySeed &&
-    looksLikeAsymmetricCiphertext(canonEnc)
-  ) {
-    const sourceEnc = await encrypt(norm)
-    if (!looksLikeAsymmetricCiphertext(sourceEnc)) {
-      throw new Error("Failed to encrypt payee alias source key")
-    }
-    const sourceLookupKey = payeeAliasLookupKey(norm, uint8ToHex(privacyKeySeed))
-    return {
-      sourceLookupKey,
-      sourceNormalized: sourceEnc,
-      canonicalPayee: canonEnc,
-    }
+  if (norm.length < 2) {
+    throw new PayeeAliasSaveError("encryption_failed")
   }
-  return { sourceLabel: src, canonicalPayee: canon }
+  if (!privacyKeySeed) {
+    throw new PayeeAliasSaveError("privacy_key_required")
+  }
+
+  const canonEnc = await encrypt(canon)
+  if (!looksLikeAsymmetricCiphertext(canonEnc)) {
+    throw new PayeeAliasSaveError("encryption_failed")
+  }
+  const sourceEnc = await encrypt(norm)
+  if (!looksLikeAsymmetricCiphertext(sourceEnc)) {
+    throw new PayeeAliasSaveError("encryption_failed")
+  }
+  const sourceLookupKey = payeeAliasLookupKey(norm, uint8ToHex(privacyKeySeed))
+  return {
+    sourceLookupKey,
+    sourceNormalized: sourceEnc,
+    canonicalPayee: canonEnc,
+    migrationSourceLabel: src,
+  }
 }
 
 export async function fetchDecryptedPayeeAliases(

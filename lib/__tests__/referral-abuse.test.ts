@@ -9,7 +9,17 @@ describe("referral abuse helpers", () => {
   it("normalizes Gmail aliases and dots", () => {
     expect(normalizeEmailForReferralIdentity("Alice.Smith+ref@gmail.com")).toBe("alicesmith@gmail.com")
     expect(normalizeEmailForReferralIdentity("alice.smith@gmail.com")).toBe("alicesmith@gmail.com")
+    expect(normalizeEmailForReferralIdentity("alice.smith@googlemail.com")).toBe("alicesmith@gmail.com")
     expect(normalizeEmailForReferralIdentity("user@work.example")).toBe("user@work.example")
+  })
+
+  it("treats googlemail.com and gmail.com as the same identity", () => {
+    expect(
+      referralIdentityCollision(
+        { email: "alice@gmail.com", nostrPubkey: null },
+        { email: "alice@googlemail.com", nostrPubkey: null },
+      ),
+    ).toBe(true)
   })
 
   it("detects same Gmail identity across +aliases", () => {

@@ -22,7 +22,9 @@ export const PRIVACY_NOT_ENCRYPTED_FROM_SERVER_VIEW = [
   "Account identifiers: email address, Nostr public key (npub), OAuth provider account ids when linked, display name, and profile image URL.",
   "Budget structure and settings: monthly income, pay cadence, envelope names, colors, icons, tags, archive flags, display preferences, subscription tier, onboarding progress, reminder settings, and communication preferences.",
   "Transaction metadata needed to run the app: amount, date, type, envelope assignment, tags, import source, timestamps, recurring cadence, and optional Bitcoin opportunity-cost fields when you enable them.",
-  "Integration and operations data when you opt in: Plaid item and account metadata (including institution and account names and stored balance snapshots), access tokens, connected email or SMS capture tokens, push subscription endpoints, import deduplication ids, referral records, survey responses, sign-in codes, session records, admin audit logs, and cached Bitcoin/USD prices used for charts.",
+  "Payee envelope history uses an unsalted SHA-256 digest of the normalized payee name per account instead of storing your payee text for those mapping rows.",
+  "Optional in-app surveys may store your comments and favorite/least-favorite feature answers in plaintext on our servers when you submit feedback.",
+  "Integration and operations data when you opt in: Plaid item and account metadata (including institution and account names and stored balance snapshots), access tokens, connected email or SMS capture tokens, push subscription endpoints, import deduplication ids, referral records, sign-in codes, session records, admin audit logs, and cached Bitcoin/USD prices used for charts.",
   "Low-friction capture stores pending transaction review rows in plaintext on our servers (payee, notes, and short snippets from a receipt or email in rawInput) until you confirm or dismiss them, plus parser confidence, suggested envelope ids, and Plaid merchant category codes.",
   "Financial Runway plan settings (including planned line and scenario labels inside JSON fields, income and cash override amounts) and Bitcoin-backed loan labels and loan amount fields are stored in plaintext for forecasting features.",
   "Pending bitcoin sale records (proceeds and mark price) and admin-approved receipt sender display names are stored in plaintext for operations.",
@@ -32,6 +34,7 @@ export const PRIVACY_NOT_ENCRYPTED_FROM_SERVER_VIEW = [
 export const PRIVACY_BROWSER_STORAGE = [
   "sessionStorage holds short-lived onboarding progress, sign-in handoff flags, form drafts (for example new-transaction and income-importer drafts), and a temporary BTC price history cache used by the client.",
   "localStorage holds UX preferences (chart mode, dismissed hints, mobile input mode), optional encrypted nsec material for Nostr fallback sign-in, a time-limited cache of your unlocked privacy key hex (default seven days, so you are not prompted every visit), wallet watch descriptors you add locally, and shopping-invite handoff tokens across sign-in method changes.",
+  "IndexedDB stores a per-account transaction cache of decrypted payee names and notes on your device after you unlock your privacy key (see lib/txn-cache). That cache is cleared when you sign out. Shared shopping list sync may keep ciphertext payloads in a separate browser cache until you unlock your group key.",
   "A service worker is registered for installability and optional web push; it does not cache your budget data for offline use.",
 ] as const
 

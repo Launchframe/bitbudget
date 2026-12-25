@@ -7,13 +7,17 @@ import {
   generatePrivacyKey,
   looksLikeAsymmetricCiphertext,
 } from "@/lib/crypto"
+import { PayeeAliasSaveError } from "@/lib/payee-alias-errors"
 import {
   ALIAS_LOOKUP_PREFIX,
   decryptPayeeAliasApiRows,
+  isValidEncryptedAliasLookupKey,
   legacyPayeeAliasLookupKey,
   payeeAliasLookupKey,
   preparePayeeAliasUpsertBody,
 } from "@/lib/payee-alias-storage"
+import { ENCRYPTED_DISPLAY } from "@/lib/encrypted-display"
+import { decryptMerchantField } from "@/lib/merchant-field-crypto"
 
 beforeAll(() => {
   if (!globalThis.crypto) {
@@ -27,6 +31,7 @@ describe("payee alias storage", () => {
     const a = payeeAliasLookupKey("wm supercenter", seed)
     const b = payeeAliasLookupKey("wm supercenter", seed)
     expect(a).toBe(b)
+    expect(isValidEncryptedAliasLookupKey(a)).toBe(true)
     expect(a.startsWith(ALIAS_LOOKUP_PREFIX)).toBe(true)
     expect(a).not.toBe(legacyPayeeAliasLookupKey("wm supercenter"))
   })
@@ -42,11 +47,10 @@ describe("payee alias storage", () => {
       encrypt,
       privacyKey,
     )
-    expect("sourceLookupKey" in body).toBe(true)
-    if (!("sourceLookupKey" in body)) return
 
     expect(looksLikeAsymmetricCiphertext(body.canonicalPayee)).toBe(true)
     expect(looksLikeAsymmetricCiphertext(body.sourceNormalized)).toBe(true)
+    expect(body.migrationSourceLabel).toBe("WM SUPERCENTER 1234")
 
     const decrypted = decryptPayeeAliasApiRows(
       [
@@ -63,35 +67,15 @@ describe("payee alias storage", () => {
     expect(decrypted[0]?.canonicalPayee).toBe("Walmart")
   })
 
-  it("reads legacy plaintext rows unchanged", () => {
-    const rows = decryptPayeeAliasApiRows(
-      [
-        {
-          id: "leg",
-          sourceLookupKey: legacyPayeeAliasLookupKey("walmart"),
-          sourceNormalized: "walmart",
-          canonicalPayee: "Walmart",
-        },
-      ],
-      null,
-    )
-    expect(rows[0]).toEqual({
-      id: "leg",
-      sourceNormalized: "walmart",
-      canonicalPayee: "Walmart",
-    })
+  it("shows placeholder for ciphertext when session is locked", () => {
+    const { publicKey } = generateKeyPairFromSeed(generatePrivacyKey())
+    const ciphertext = encryptFieldAsymmetric("Secret Payee", publicKey)
+    expect(decryptMerchantField(ciphertext, null)).toBe(ENCRYPTED_DISPLAY)
   })
 
-  it("falls back to legacy POST body without privacy key", async () => {
-    const body = await preparePayeeAliasUpsertBody(
-      "Costco",
-      "Costco Wholesale",
-      async (p) => p,
-      null,
-    )
-    expect(body).toEqual({
-      sourceLabel: "Costco",
-      canonicalPayee: "Costco Wholesale",
-    })
+  it("refuses plaintext fallback without privacy key", async () => {
+    await expect(
+      preparePayeeAliasUpsertBody("Costco", "Costco Wholesale", async (p) => p, null),
+    ).rejects.toBeInstanceOf(PayeeAliasSaveError)
   })
 })

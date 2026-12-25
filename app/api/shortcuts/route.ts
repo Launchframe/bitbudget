@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
+import { looksLikeAsymmetricCiphertext } from "@/lib/crypto"
 
 export async function GET() {
   const session = await auth()
@@ -38,6 +39,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "payee and envelopeId are required" }, { status: 400 })
   }
 
+  const payeeStr = String(payee).trim()
+  if (!looksLikeAsymmetricCiphertext(payeeStr)) {
+    return NextResponse.json({ error: "Encrypted payee required" }, { status: 400 })
+  }
+  if (label != null && String(label).trim() && !looksLikeAsymmetricCiphertext(String(label).trim())) {
+    return NextResponse.json({ error: "Encrypted label required" }, { status: 400 })
+  }
+
   const envelope = await prisma.envelope.findFirst({
     where: { id: envelopeId, userId: session.user.id },
   })
@@ -48,7 +57,7 @@ export async function POST(req: NextRequest) {
   const shortcut = await prisma.transactionShortcut.create({
     data: {
       userId: session.user.id,
-      payee: String(payee).trim(),
+      payee: payeeStr,
       defaultAmount: defaultAmount != null ? Math.abs(Number(defaultAmount)) : null,
       envelopeId,
       label: label != null ? String(label).trim() || null : null,
@@ -94,6 +103,18 @@ export async function PUT(req: NextRequest) {
     })
     if (!envelope) {
       return NextResponse.json({ error: "Envelope not found" }, { status: 404 })
+    }
+  }
+
+  if (payee !== undefined) {
+    const nextPayee = String(payee).trim()
+    if (!looksLikeAsymmetricCiphertext(nextPayee)) {
+      return NextResponse.json({ error: "Encrypted payee required" }, { status: 400 })
+    }
+  }
+  if (label !== undefined && label != null && String(label).trim()) {
+    if (!looksLikeAsymmetricCiphertext(String(label).trim())) {
+      return NextResponse.json({ error: "Encrypted label required" }, { status: 400 })
     }
   }
 
