@@ -1005,7 +1005,7 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
         }
       }
       await refreshData()
-      await runLegacyPayeeAliasMigrationOnce()
+      void runLegacyPayeeAliasMigrationOnce().catch(() => {})
     })()
   }, [refreshData, runLegacyPayeeAliasMigrationOnce])
 
@@ -1034,7 +1034,7 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
         setTxnLoadPhase("recent")
         await refreshData()
         if (privacyKeyRef.current && !pendingLockedRef.current) {
-          await runLegacyPayeeAliasMigrationOnce()
+          void runLegacyPayeeAliasMigrationOnce().catch(() => {})
         }
       })()
     }
