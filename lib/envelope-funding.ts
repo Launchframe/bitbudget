@@ -2,6 +2,7 @@ import { randomUUID } from "crypto"
 import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/db"
 import { guardUserPlaintextTransactionWrite } from "@/lib/transaction-tier-router"
+import { userUsesFullE2eeTransactions } from "@/lib/privacy-tier"
 import {
   ENVELOPE_FUNDING_BATCH_KIND_FUND,
   LEDGER_ALLOCATION_PAYEE_LABEL,
@@ -829,6 +830,17 @@ export async function createRetroMissedPaycheckBatch(
   userId: string,
   runDateUtc?: Date,
 ): Promise<{ ok: true; grossUsd: number; created: number } | { ok: false; error: string }> {
+  const tierRow = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { privacyTier: true },
+  })
+  if (userUsesFullE2eeTransactions(tierRow?.privacyTier)) {
+    return {
+      ok: false,
+      error: "Catch-up paycheck is not available for accounts using full end-to-end encryption.",
+    }
+  }
+
   const status = await getRetroMissedPaycheckStatus(userId, runDateUtc)
   if (status.reason === "already_applied") return { ok: false, error: "Catch-up paycheck was already added." }
   if (!status.eligible || status.reason) {

@@ -1747,6 +1747,8 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
           payee: updates?.payee,
           amount: updates?.amount,
           notes: updates?.notes,
+          date: updates?.date,
+          tags: updates?.tags,
         },
       )
       Object.assign(body, enc)
@@ -1803,7 +1805,7 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
           publicKeyRef.current!,
         ),
       }))
-      requestBody = { payeePlainById, encryptedConfirmations }
+      requestBody = { encryptedConfirmations }
     }
     const res = await fetch("/api/pending-transactions/confirm-all", {
       method: "POST",

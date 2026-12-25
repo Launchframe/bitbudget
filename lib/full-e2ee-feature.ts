@@ -30,9 +30,9 @@ export function assertFullE2eeTierAllowedForUser(
 }
 
 export class FullE2eeFeatureDisabledError extends Error {
-  readonly code = "FULL_E2EE_FEATURE_DISABLED" as const
+  readonly code = "FULL_E2EE_DISABLED" as const
   constructor() {
-    super("Full end-to-end encryption is not enabled for this account")
+    super("Full E2EE is not enabled for this account")
     this.name = "FullE2eeFeatureDisabledError"
   }
 }

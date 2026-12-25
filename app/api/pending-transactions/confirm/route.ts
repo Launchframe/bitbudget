@@ -71,22 +71,6 @@ export async function POST(req: NextRequest) {
         )
       }
 
-      const importedPlain =
-        typeof sourcePayeePlain === "string" && sourcePayeePlain.trim()
-          ? sourcePayeePlain.trim()
-          : null
-      const canonicalPlain =
-        typeof payeePlain === "string" && payeePlain.trim() ? payeePlain.trim() : importedPlain
-      const effectiveEnvelopeId = bodyEnvelopeId ?? null
-      if (importedPlain && canonicalPlain && effectiveEnvelopeId) {
-        await recordPayeeAliasAndMapping(
-          session.user.id,
-          importedPlain,
-          canonicalPlain,
-          effectiveEnvelopeId,
-        )
-      }
-
       return NextResponse.json(
         jsonEncryptedTxnRow({
           id: transaction.id,

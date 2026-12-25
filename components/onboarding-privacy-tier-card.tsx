@@ -13,10 +13,19 @@ type Props = {
   value: PrivacyTier
   onChange: (tier: PrivacyTier) => void
   disabled?: boolean
+  /** From GET /api/user/settings `fullE2eeFeatureEnabled` when available. */
+  fullE2eeFeatureEnabled?: boolean | null
 }
 
-export function OnboardingPrivacyTierCard({ value, onChange, disabled }: Props) {
-  const showFullE2ee = isFullE2eeFeatureEnabledClient()
+export function OnboardingPrivacyTierCard({
+  value,
+  onChange,
+  disabled,
+  fullE2eeFeatureEnabled,
+}: Props) {
+  const showFullE2ee =
+    fullE2eeFeatureEnabled === true ||
+    (fullE2eeFeatureEnabled !== false && isFullE2eeFeatureEnabledClient())
   const options: PrivacyTier[] = showFullE2ee
     ? [PRIVACY_TIER_STANDARD, PRIVACY_TIER_FULL_E2EE]
     : [PRIVACY_TIER_STANDARD]

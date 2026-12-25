@@ -109,20 +109,46 @@ export function buildEncryptedPendingConfirmBody(
   pending: Pick<
     PendingTransaction,
     "payee" | "notes" | "amount" | "date" | "source"
-  > & { suggestedEnvelopeId: string | null },
+  > & { suggestedEnvelopeId: string | null; tags?: string | null },
   envelopeId: string,
   publicKey: Uint8Array,
-  opts?: { payee?: string; amount?: number; notes?: string | null },
+  opts?: {
+    payee?: string
+    amount?: number
+    notes?: string | null
+    date?: string
+    tags?: string[]
+  },
 ): { encryptedPayload: string; encryptionVersion: number } {
+  let tags: string[] = []
+  if (Array.isArray(opts?.tags) && opts.tags.every((t) => typeof t === "string")) {
+    tags = opts.tags.filter((t) => t.trim().length > 0)
+  } else if (typeof (pending as { tags?: string | null }).tags === "string") {
+    try {
+      const parsed = JSON.parse((pending as { tags: string }).tags) as unknown
+      if (Array.isArray(parsed) && parsed.every((x) => typeof x === "string")) {
+        tags = parsed.filter((t) => t.trim().length > 0)
+      }
+    } catch {
+      tags = []
+    }
+  }
+  const date =
+    typeof opts?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(opts.date)
+      ? opts.date
+      : pending.date.length > 10
+        ? pending.date.slice(0, 10)
+        : pending.date
+
   const secrets: TransactionSecretPayload = {
     envelopeId,
     type: "expense",
-    tags: [],
+    tags,
     source: pending.source,
     payee: opts?.payee?.trim() || pending.payee,
     notes: opts?.notes !== undefined ? opts.notes : (pending.notes ?? null),
     amount: typeof opts?.amount === "number" ? opts.amount : pending.amount,
-    date: pending.date,
+    date,
     satsAmount: null,
   }
   return {

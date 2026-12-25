@@ -468,7 +468,7 @@ export async function PUT(req: NextRequest) {
         return NextResponse.json({ error: e.message, code: e.code }, { status: 409 })
       }
       if (e instanceof FullE2eeFeatureDisabledError) {
-        return NextResponse.json({ error: e.message, code: e.code }, { status: 403 })
+        return NextResponse.json({ error: e.message, code: e.code }, { status: 400 })
       }
       throw e
     }

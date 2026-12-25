@@ -29,9 +29,13 @@ describe("full-e2ee feature gate", () => {
     delete process.env.NEXT_PUBLIC_FULL_E2EE_ENABLED
     process.env.FULL_E2EE_ALLOWLIST_EMAILS = "allowed@example.com"
     expect(isFullE2eeFeatureEnabledForUser("blocked@example.com")).toBe(false)
-    expect(() =>
-      assertFullE2eeTierAllowedForUser("blocked@example.com", PRIVACY_TIER_FULL_E2EE),
-    ).toThrow(FullE2eeFeatureDisabledError)
+    try {
+      assertFullE2eeTierAllowedForUser("blocked@example.com", PRIVACY_TIER_FULL_E2EE)
+      expect.fail("expected throw")
+    } catch (e) {
+      expect(e).toBeInstanceOf(FullE2eeFeatureDisabledError)
+      expect((e as FullE2eeFeatureDisabledError).code).toBe("FULL_E2EE_DISABLED")
+    }
     expect(() =>
       assertFullE2eeTierAllowedForUser("blocked@example.com", PRIVACY_TIER_STANDARD),
     ).not.toThrow()
