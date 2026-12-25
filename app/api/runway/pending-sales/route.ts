@@ -3,10 +3,15 @@ import { Prisma } from "@prisma/client"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import {
+  CLIENT_PAYLOAD_ENCRYPTION_VERSION,
+  bodyUsesClientEncryption,
+} from "@/lib/client-encrypted-payload"
+import {
   parsePendingSaleCreateBody,
   parsePendingSaleUpdateBody,
   pendingSaleUpdateError,
 } from "@/lib/pending-sale"
+import { parseEncryptedPutBody, zeroedPendingSaleSensitivePrisma } from "@/lib/runway-record-crypto"
 
 /** Shape of a pending-sale row selected from the DB. */
 interface PendingSaleRow {
@@ -16,21 +21,29 @@ interface PendingSaleRow {
   markPriceUsd: Prisma.Decimal
   proceedsUsd: Prisma.Decimal | null
   linkedTransactionId: string | null
+  encryptedPayload: string | null
+  encryptionVersion: number
   createdAt: Date
   updatedAt: Date
 }
 
-/** JSON-safe representation (Decimal → number, BigInt → number). */
 function serializeSale(row: PendingSaleRow) {
-  return {
+  const base = {
     id: row.id,
     status: row.status,
+    encryptionVersion: row.encryptionVersion ?? 0,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  }
+  if (row.encryptionVersion >= CLIENT_PAYLOAD_ENCRYPTION_VERSION && row.encryptedPayload) {
+    return { ...base, encryptedPayload: row.encryptedPayload }
+  }
+  return {
+    ...base,
     sats: Number(row.sats),
     markPriceUsd: Number(row.markPriceUsd),
     proceedsUsd: row.proceedsUsd == null ? null : Number(row.proceedsUsd),
     linkedTransactionId: row.linkedTransactionId,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
   }
 }
 
@@ -63,18 +76,49 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 })
   }
 
+  const bodyObj =
+    typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : null
+  let encryptionVersion = 0
+  let encryptedPayload: string | null = null
+  let zeroed: ReturnType<typeof zeroedPendingSaleSensitivePrisma> | null = null
+  if (bodyObj) {
+    try {
+      const enc = parseEncryptedPutBody(bodyObj)
+      encryptionVersion = enc.encryptionVersion
+      encryptedPayload = enc.encryptedPayload
+      if (encryptionVersion >= CLIENT_PAYLOAD_ENCRYPTION_VERSION) {
+        zeroed = zeroedPendingSaleSensitivePrisma()
+      }
+    } catch {
+      return NextResponse.json(
+        { error: "Encrypted sale payload is invalid. Unlock the app and try again." },
+        { status: 400 },
+      )
+    }
+  }
+
   const parsed = parsePendingSaleCreateBody(raw)
   if (!parsed.ok) {
     return NextResponse.json({ error: parsed.error }, { status: 400 })
   }
   const v = parsed.value
 
+  const status =
+    bodyObj && typeof bodyObj.status === "string" && bodyObj.status.trim() !== ""
+      ? bodyObj.status.trim()
+      : "sent"
+
   const created = (await prisma.pendingBtcSale.create({
     data: {
       userId,
-      status: "sent",
-      sats: BigInt(v.sats),
-      markPriceUsd: new Prisma.Decimal(v.markPriceUsd),
+      status,
+      encryptedPayload,
+      encryptionVersion,
+      ...(zeroed ??
+        ({
+          sats: BigInt(v.sats),
+          markPriceUsd: new Prisma.Decimal(v.markPriceUsd),
+        } satisfies Prisma.PendingBtcSaleCreateInput)),
     },
   })) as PendingSaleRow
 
@@ -114,6 +158,28 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "Sale id is required" }, { status: 400 })
   }
 
+  const bodyObj =
+    typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : null
+  let encryptionVersion: number | undefined
+  let encryptedPayload: string | null | undefined
+  let zeroed: ReturnType<typeof zeroedPendingSaleSensitivePrisma> | null = null
+  const encryptedWrite = bodyObj != null && bodyUsesClientEncryption(bodyObj)
+  if (bodyObj) {
+    try {
+      const enc = parseEncryptedPutBody(bodyObj)
+      if (enc.encryptionVersion >= CLIENT_PAYLOAD_ENCRYPTION_VERSION) {
+        encryptionVersion = enc.encryptionVersion
+        encryptedPayload = enc.encryptedPayload
+        zeroed = zeroedPendingSaleSensitivePrisma()
+      }
+    } catch {
+      return NextResponse.json(
+        { error: "Encrypted sale payload is invalid. Unlock the app and try again." },
+        { status: 400 },
+      )
+    }
+  }
+
   const parsed = parsePendingSaleUpdateBody(raw)
   if (!parsed.ok) {
     return NextResponse.json({ error: parsed.error }, { status: 400 })
@@ -133,6 +199,11 @@ export async function PATCH(req: NextRequest) {
       proceedsUsd: existing.proceedsUsd == null ? null : Number(existing.proceedsUsd),
     },
     u,
+    {
+      encrypted:
+        encryptedWrite ||
+        existing.encryptionVersion >= CLIENT_PAYLOAD_ENCRYPTION_VERSION,
+    },
   )
   if (transitionError) {
     return NextResponse.json({ error: transitionError }, { status: 400 })
@@ -140,12 +211,19 @@ export async function PATCH(req: NextRequest) {
 
   const data: Prisma.PendingBtcSaleUpdateInput = {}
   if (u.status !== undefined) data.status = u.status
-  if (u.proceedsUsd !== undefined) {
-    data.proceedsUsd =
-      u.proceedsUsd == null ? null : new Prisma.Decimal(u.proceedsUsd)
+  if (!encryptedWrite) {
+    if (u.proceedsUsd !== undefined) {
+      data.proceedsUsd =
+        u.proceedsUsd == null ? null : new Prisma.Decimal(u.proceedsUsd)
+    }
+    if (u.linkedTransactionId !== undefined) {
+      data.linkedTransactionId = u.linkedTransactionId
+    }
   }
-  if (u.linkedTransactionId !== undefined) {
-    data.linkedTransactionId = u.linkedTransactionId
+  if (zeroed) {
+    Object.assign(data, zeroed)
+    data.encryptedPayload = encryptedPayload ?? null
+    data.encryptionVersion = encryptionVersion
   }
 
   const updated = (await prisma.pendingBtcSale.update({

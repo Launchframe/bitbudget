@@ -264,31 +264,65 @@ export async function PATCH(req: NextRequest) {
 
   // Re-check date ordering against stored values when only one date changed.
   const u: LoanUpdateInput = parsed.value
-  const nextOpenedOn = u.openedOn ?? existing.openedOn
-  const nextMaturityOn = u.maturityOn ?? existing.maturityOn
-  if (nextMaturityOn < nextOpenedOn) {
-    return NextResponse.json(
-      { error: "Maturity date must be on or after the open date" },
-      { status: 400 },
-    )
+
+  const bodyObj =
+    typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : null
+  let encryptionVersion: number | undefined
+  let encryptedPayload: string | null | undefined
+  let zeroed: ReturnType<typeof zeroedBtcLoanSensitivePrisma> | null = null
+  if (bodyObj) {
+    try {
+      const enc = parseEncryptedPutBody(bodyObj)
+      if (enc.encryptionVersion >= CLIENT_PAYLOAD_ENCRYPTION_VERSION) {
+        encryptionVersion = enc.encryptionVersion
+        encryptedPayload = enc.encryptedPayload
+        zeroed = zeroedBtcLoanSensitivePrisma()
+      }
+    } catch {
+      return NextResponse.json(
+        { error: "Encrypted loan payload is invalid. Unlock the app and try again." },
+        { status: 400 },
+      )
+    }
+  }
+
+  const encryptedWrite =
+    zeroed != null || existing.encryptionVersion >= CLIENT_PAYLOAD_ENCRYPTION_VERSION
+
+  if (!encryptedWrite) {
+    const nextOpenedOn = u.openedOn ?? existing.openedOn
+    const nextMaturityOn = u.maturityOn ?? existing.maturityOn
+    if (nextMaturityOn < nextOpenedOn) {
+      return NextResponse.json(
+        { error: "Maturity date must be on or after the open date" },
+        { status: 400 },
+      )
+    }
   }
 
   const data: Prisma.BtcLoanUpdateInput = {}
-  if (u.label !== undefined) data.label = u.label
-  if (u.principalUsd !== undefined) data.principalUsd = new Prisma.Decimal(u.principalUsd)
-  if (u.aprFraction !== undefined) data.apr = new Prisma.Decimal(u.aprFraction)
-  if (u.openedOn !== undefined) data.openedOn = u.openedOn
-  if (u.maturityOn !== undefined) data.maturityOn = u.maturityOn
-  if (u.collateralSats !== undefined) data.collateralSats = BigInt(u.collateralSats)
-  if (u.lenderSellPriceUsd !== undefined)
-    data.lenderSellPriceUsd = new Prisma.Decimal(u.lenderSellPriceUsd)
-  if (u.payoffStyle !== undefined) data.payoffStyle = u.payoffStyle
-  if (u.maturityBillOverrideUsd !== undefined)
-    data.maturityBillOverrideUsd =
-      u.maturityBillOverrideUsd == null
-        ? null
-        : new Prisma.Decimal(u.maturityBillOverrideUsd)
   if (u.status !== undefined) data.status = u.status
+  if (!encryptedWrite) {
+    if (u.label !== undefined) data.label = u.label
+    if (u.principalUsd !== undefined) data.principalUsd = new Prisma.Decimal(u.principalUsd)
+    if (u.aprFraction !== undefined) data.apr = new Prisma.Decimal(u.aprFraction)
+    if (u.openedOn !== undefined) data.openedOn = u.openedOn
+    if (u.maturityOn !== undefined) data.maturityOn = u.maturityOn
+    if (u.collateralSats !== undefined) data.collateralSats = BigInt(u.collateralSats)
+    if (u.lenderSellPriceUsd !== undefined)
+      data.lenderSellPriceUsd = new Prisma.Decimal(u.lenderSellPriceUsd)
+    if (u.payoffStyle !== undefined) data.payoffStyle = u.payoffStyle
+    if (u.maturityBillOverrideUsd !== undefined)
+      data.maturityBillOverrideUsd =
+        u.maturityBillOverrideUsd == null
+          ? null
+          : new Prisma.Decimal(u.maturityBillOverrideUsd)
+  }
+  if (zeroed) {
+    Object.assign(data, zeroed)
+    data.encryptedPayload = encryptedPayload ?? null
+    data.encryptionVersion = encryptionVersion
+  }
 
   const updated = (await prisma.btcLoan.update({
     where: { id: existing.id },

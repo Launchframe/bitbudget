@@ -400,10 +400,13 @@ export function RunwaySetupDialog({
     delete (body as Record<string, unknown>).checkupOpenedMonthKey
 
     const pub = getPrivacyPublicKey()
-    const putBody =
-      pub && plan
-        ? buildEncryptedPlanPutBody({ ...plan, ...body } as RunwayPlanResponse, body, pub)
-        : body
+    if (!pub) {
+      setError("Unlock your privacy key before saving your runway.")
+      return
+    }
+    const putBody = plan
+      ? buildEncryptedPlanPutBody({ ...plan, ...body } as RunwayPlanResponse, body, pub)
+      : buildEncryptedPlanPutBody(body as RunwayPlanResponse, {}, pub)
 
     try {
       const res = await fetch("/api/runway/plan", {

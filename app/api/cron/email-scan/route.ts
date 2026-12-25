@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server"
 import { cronAuthFailureResponse } from "@/lib/cron-auth"
 import { prisma } from "@/lib/db"
+import { decryptConnectedEmailTokensFromRow } from "@/lib/connected-email-account-crypto"
 import { requirePremiumOrTrial } from "@/lib/subscription"
 import { runCron } from "@/lib/run-cron"
 
@@ -20,6 +21,8 @@ export async function GET(req: NextRequest) {
 
     for (const account of accounts) {
       if (!(await requirePremiumOrTrial(account.user.id))) continue
+      const _tokens = decryptConnectedEmailTokensFromRow(account)
+      void _tokens
       await prisma.connectedEmailAccount.update({
         where: { id: account.id },
         data: { lastScanAt: new Date() },

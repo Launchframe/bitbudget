@@ -18,6 +18,12 @@ const SENSITIVE_TYPES = new Set(["String", "Json", "Decimal", "BigInt", "Int", "
 /** Models that store sensitive scalars in `encryptedPayload`; legacy columns are migration-only. */
 const CLIENT_PAYLOAD_MODELS = new Set(["RunwayPlan", "BtcLoan", "PendingBtcSale"])
 
+/** Legacy columns kept for migration; new writes must not populate them. */
+const DEPRECATED_NULL_ONLY_SENSITIVE_FIELDS = new Set([
+  "PendingSenderReview.samplePayee",
+  "PendingSenderReview.sampleAmount",
+])
+
 /** Ciphertext-only tables — must not expose plaintext financial String/Json columns. */
 export const ENCRYPTED_SPLIT_TABLE_MODELS = new Set([
   "EncryptedTransaction",
@@ -101,6 +107,7 @@ export function findUnaccountedSensitiveFields(
     if (!isSensitiveSchemaField(ref.field)) continue
     if (isLegacyPayloadShadowField(ref.model, ref.field)) continue
     const key = `${ref.model}.${ref.field}`
+    if (DEPRECATED_NULL_ONLY_SENSITIVE_FIELDS.has(key)) continue
     if (CLIENT_ENCRYPTED_FIELDS.has(key)) continue
     if (allowPlain.has(key)) continue
     violations.push(ref)

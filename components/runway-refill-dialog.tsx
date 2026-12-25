@@ -16,6 +16,8 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
+import { useApp } from "@/lib/app-context"
+import { buildEncryptedSaleWriteBody } from "@/lib/runway-api-client"
 import { formatUsd } from "@/lib/data"
 import {
   paycheckShortfallCoverage,
@@ -224,6 +226,8 @@ export function RunwayRefillDialog({
   const paycheck =
     nextPaycheckUsd > 0 ? paycheckShortfallCoverage(amountNum, nextPaycheckUsd) : null
 
+  const { getPrivacyPublicKey } = useApp()
+
   const confirm = useCallback(async () => {
     if (!active || !active.available) return
     setError(null)
@@ -232,12 +236,28 @@ export function RunwayRefillDialog({
         setError("We need a live bitcoin price to record a sale.")
         return
       }
+      const pub = getPrivacyPublicKey()
+      if (!pub) {
+        setError("Unlock your privacy key before recording a sale.")
+        return
+      }
       setSaving(true)
       try {
         const res = await fetch("/api/runway/pending-sales", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sats: active.satsMoved, markPriceUsd: btcPriceUsd }),
+          body: JSON.stringify(
+            buildEncryptedSaleWriteBody(
+              {
+                sats: active.satsMoved,
+                markPriceUsd: btcPriceUsd,
+                proceedsUsd: null,
+                linkedTransactionId: null,
+                status: "sent",
+              },
+              pub,
+            ),
+          ),
         })
         const data = await res.json().catch(() => ({}))
         if (!res.ok) {
@@ -260,7 +280,7 @@ export function RunwayRefillDialog({
       collateralBtc: active.satsMoved / SATS_PER_BTC,
     })
     onOpenChange(false)
-  }, [active, priceKnown, btcPriceUsd, onSaleCreated, onStartBorrow, onOpenChange])
+  }, [active, priceKnown, btcPriceUsd, onSaleCreated, onStartBorrow, onOpenChange, getPrivacyPublicKey])
 
   const confirmLabel = !active
     ? "Pick a way to refill"

@@ -12,6 +12,7 @@ import {
   type RunwayPlanSecretPayload,
 } from "@/lib/runway-record-crypto"
 import type { RunwayPlanResponse } from "@/lib/runway-ui"
+import type { PendingSaleStatus } from "@/lib/runway-refill"
 
 type ApiPlanRow = RunwayPlanResponse & {
   encryptedPayload?: string | null
@@ -52,8 +53,11 @@ export function buildEncryptedPlanPutBody(
 
   const secrets = runwayPlanSecretsFromValues(merged)
   return {
-    ...merged,
-    ...secrets,
+    phase: merged.phase,
+    horizonMonths: merged.horizonMonths,
+    dipResponse: merged.dipResponse,
+    btcSharePreference: merged.btcSharePreference,
+    borrowStance: merged.borrowStance,
     encryptedPayload: encryptClientPayload(secrets, publicKey),
     encryptionVersion: CLIENT_PAYLOAD_ENCRYPTION_VERSION,
   }
@@ -75,7 +79,30 @@ export function buildEncryptedLoanWriteBody(
     maturityBillOverrideUsd: loan.maturityBillOverrideUsd,
   }
   return {
-    ...loan,
+    status: loan.status ?? "open",
+    encryptedPayload: encryptClientPayload(secrets, publicKey),
+    encryptionVersion: CLIENT_PAYLOAD_ENCRYPTION_VERSION,
+  }
+}
+
+export function buildEncryptedSalePatchBody(
+  sale: PendingBtcSaleSecretPayload & { status: PendingSaleStatus },
+  patch: Partial<PendingBtcSaleSecretPayload & { status?: PendingSaleStatus }>,
+  publicKey: Uint8Array,
+): Record<string, unknown> {
+  const merged = {
+    ...sale,
+    ...patch,
+    status: patch.status ?? sale.status,
+  }
+  const secrets: PendingBtcSaleSecretPayload = {
+    sats: merged.sats,
+    markPriceUsd: merged.markPriceUsd,
+    proceedsUsd: merged.proceedsUsd ?? null,
+    linkedTransactionId: merged.linkedTransactionId ?? null,
+  }
+  return {
+    status: merged.status,
     encryptedPayload: encryptClientPayload(secrets, publicKey),
     encryptionVersion: CLIENT_PAYLOAD_ENCRYPTION_VERSION,
   }
@@ -104,12 +131,18 @@ export function hydrateLoanFromApi<T extends { encryptionVersion?: number; encry
 }
 
 export function buildEncryptedSaleWriteBody(
-  sale: PendingBtcSaleSecretPayload & { status?: string },
+  sale: PendingBtcSaleSecretPayload & { status?: PendingSaleStatus },
   publicKey: Uint8Array,
 ): Record<string, unknown> {
+  const secrets: PendingBtcSaleSecretPayload = {
+    sats: sale.sats,
+    markPriceUsd: sale.markPriceUsd,
+    proceedsUsd: sale.proceedsUsd ?? null,
+    linkedTransactionId: sale.linkedTransactionId ?? null,
+  }
   return {
-    ...sale,
-    encryptedPayload: encryptClientPayload(sale, publicKey),
+    status: sale.status ?? "sent",
+    encryptedPayload: encryptClientPayload(secrets, publicKey),
     encryptionVersion: CLIENT_PAYLOAD_ENCRYPTION_VERSION,
   }
 }
