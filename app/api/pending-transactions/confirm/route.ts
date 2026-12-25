@@ -3,7 +3,7 @@ import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { getBtcPriceForDate } from "@/lib/btc-price"
 import { confirmPendingTransactionAtomic } from "@/lib/pending-transaction-confirm"
-import { recordPayeeMapping } from "@/lib/envelope-matcher"
+import { recordPayeeAliasAndMapping } from "@/lib/envelope-matcher"
 
 export async function POST(req: NextRequest) {
   const session = await auth()
@@ -12,7 +12,17 @@ export async function POST(req: NextRequest) {
   }
 
   const body = await req.json()
-  const { id, envelopeId: bodyEnvelopeId, payee, amount, date, notes, tags, payeePlain } = body
+  const {
+    id,
+    envelopeId: bodyEnvelopeId,
+    payee,
+    amount,
+    date,
+    notes,
+    tags,
+    payeePlain,
+    sourcePayeePlain,
+  } = body
 
   if (!id) {
     return NextResponse.json({ error: "ID required" }, { status: 400 })
@@ -73,10 +83,24 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  const mappingPayee =
-    typeof payeePlain === "string" && payeePlain.trim() ? payeePlain.trim() : null
-  if (mappingPayee) {
-    await recordPayeeMapping(session.user.id, mappingPayee, envelopeId)
+  const importedPlain =
+    typeof sourcePayeePlain === "string" && sourcePayeePlain.trim()
+      ? sourcePayeePlain.trim()
+      : typeof payeePlain === "string" && payeePlain.trim()
+        ? payeePlain.trim()
+        : null
+  const canonicalPlain =
+    typeof payeePlain === "string" && payeePlain.trim()
+      ? payeePlain.trim()
+      : importedPlain
+
+  if (importedPlain && canonicalPlain) {
+    await recordPayeeAliasAndMapping(
+      session.user.id,
+      importedPlain,
+      canonicalPlain,
+      envelopeId,
+    )
   }
 
   return NextResponse.json(transaction, { status: 201 })

@@ -3,7 +3,7 @@ import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { getBtcPriceForDate } from "@/lib/btc-price"
 import { confirmPendingTransactionAtomic } from "@/lib/pending-transaction-confirm"
-import { recordPayeeMapping } from "@/lib/envelope-matcher"
+import { recordPayeeAliasAndMapping } from "@/lib/envelope-matcher"
 
 export async function POST(req: NextRequest) {
   const session = await auth()
@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
 
     const plain = payeePlainById[pending.id]?.trim()
     if (plain) {
-      await recordPayeeMapping(session.user.id, plain, envelopeId)
+      await recordPayeeAliasAndMapping(session.user.id, plain, plain, envelopeId)
     }
     confirmed++
   }

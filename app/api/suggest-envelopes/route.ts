@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
-import { normalizePayee, hashPayee } from "@/lib/envelope-matcher"
+import { normalizePayee, payeeMatchHashes } from "@/lib/envelope-matcher"
 
 const MAX_PAYEES = 500
 
@@ -35,31 +35,33 @@ export async function POST(req: NextRequest) {
 
   const userId = session.user.id
 
-  // Build normalized → hash map, deduplicated
-  const normalizedToHash = new Map<string, string>()
+  const normalizedToHashes = new Map<string, string[]>()
   for (const payee of payees as string[]) {
     const norm = normalizePayee(payee)
-    if (norm && !normalizedToHash.has(norm)) {
-      normalizedToHash.set(norm, hashPayee(norm))
+    if (norm && !normalizedToHashes.has(norm)) {
+      normalizedToHashes.set(norm, payeeMatchHashes(payee))
     }
   }
 
-  const hashes = Array.from(normalizedToHash.values())
-  if (hashes.length === 0) return NextResponse.json({ suggestions: {} })
+  const allHashes = [...new Set([...normalizedToHashes.values()].flat())]
+  if (allHashes.length === 0) return NextResponse.json({ suggestions: {} })
 
   const rows = await prisma.payeeEnvelopeMapping.findMany({
-    where: { userId, payeeHash: { in: hashes } },
+    where: { userId, payeeHash: { in: allHashes } },
     select: { payeeHash: true, envelopeId: true },
   })
 
-  // Build reverse map: hash → envelopeId
   const hashToEnvelope = new Map(rows.map((r) => [r.payeeHash, r.envelopeId]))
 
-  // Build result: normalizedPayee → envelopeId
   const suggestions: Record<string, string> = {}
-  for (const [norm, hash] of normalizedToHash) {
-    const envelopeId = hashToEnvelope.get(hash)
-    if (envelopeId) suggestions[norm] = envelopeId
+  for (const [norm, hashes] of normalizedToHashes) {
+    for (const hash of hashes) {
+      const envelopeId = hashToEnvelope.get(hash)
+      if (envelopeId) {
+        suggestions[norm] = envelopeId
+        break
+      }
+    }
   }
 
   return NextResponse.json({ suggestions })
