@@ -26,6 +26,7 @@ export const metadata: Metadata = {
   title: "BitBudget - Bitcoin Opportunity Cost Tracker",
   description:
     "MIT-licensed Bitcoin-first envelope budgeting with opportunity cost tracking. Core budgeting is free; optional Premium on bitbudget.io covers bank sync and AI capture.",
+  manifest: "/manifest.webmanifest",
   applicationName: "BitBudget",
   appleWebApp: {
     capable: true,
