@@ -1130,7 +1130,7 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
 
     if (isBrowserOffline()) {
       await queueTransactionOffline(optimisticId, txn)
-      return
+      return true
     }
 
     try {
@@ -1162,7 +1162,7 @@ const dismissPremiumRenewalUi = useCallback(async (logKey: string) => {
     } catch (err) {
       if (shouldQueueMutation(err)) {
         await queueTransactionOffline(optimisticId, txn)
-        return
+        return true
       }
       setState(prev => ({
         ...prev,
